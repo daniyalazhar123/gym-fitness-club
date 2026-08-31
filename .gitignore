@@ -55,3 +55,11 @@ backend/**/__pycache__/
 *secret*.txt
 *gym*api*.txt
 **/api keys*
+
+# IDE / tooling directories
+.freebuff/
+.opencode/
+.vscode/
+.idea/
+*.swp
+*.swo

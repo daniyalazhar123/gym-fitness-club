@@ -1,0 +1,13 @@
+export { Hero } from './hero';
+export { TrustSection } from './trust';
+export { ProgramsShowcase } from './programs-showcase';
+export { MethodologySection } from './methodology';
+export { FacilitiesShowcase } from './facilities-showcase';
+export { TrainersPreview } from './trainers-preview';
+export { MembershipPreview } from './membership-preview';
+export { ClassesPreview } from './classes-preview';
+export { ExperienceSection } from './experience';
+export { TestimonialsCarousel } from './testimonials-carousel';
+export { ContactLocationStrip } from './contact-location-strip';
+export { CTASection } from './cta';
+export { NewsletterSection } from './newsletter';

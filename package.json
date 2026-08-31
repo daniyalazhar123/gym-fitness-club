@@ -1,0 +1,46 @@
+{
+  "name": "gym-fitness-club",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint src",
+    "typecheck": "tsc --noEmit",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.1.0",
+    "@radix-ui/react-slot": "^1.2.3",
+    "@tailwindcss/postcss": "^4.3.3",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.4",
+    "@vapi-ai/web": "^2.7.0",
+    "better-auth": "^1.7.2",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "cohere-ai": "^8.1.0",
+    "framer-motion": "^13.1.0",
+    "lucide-react": "^1.33.0",
+    "next": "^16.3.1",
+    "pg": "^8.23.0",
+    "prettier": "^3.9.6",
+    "react": "^19.1.9",
+    "react-dom": "^19.1.9",
+    "resend": "^6.25.0",
+    "tailwind-merge": "^3.6.0",
+    "tailwindcss": "^4.3.3",
+    "typescript": "^5.6.3"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@next/eslint-plugin-next": "^16.3.1",
+    "@types/node": "26.2.0",
+    "@types/pg": "^8.23.1",
+    "eslint": "^9.39.5",
+    "prettier-plugin-tailwindcss": "^0.6.8",
+    "typescript-eslint": "^8.67.0"
+  }
+}

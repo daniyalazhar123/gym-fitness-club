@@ -1,0 +1,8 @@
+.next
+node_modules
+dist
+build
+out
+*.log
+package-lock.json
+.opencode
