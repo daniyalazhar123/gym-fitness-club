@@ -2,35 +2,26 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { toNextJsHandler } from 'better-auth/next-js';
 import { checkRateLimit } from '@/lib/rate-limit';
+import { getClientIp } from '@/lib/request-ip';
 
-const handler = toNextJsHandler(auth);
-
-function getClientIp(request: NextRequest): string {
-  return (
-    request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-    request.headers.get('x-real-ip') ||
-    'unknown'
-  );
+// Lazy handler — toNextJsHandler must not be called at module load time,
+// because auth() requires DATABASE_URL which may not be available during build.
+function getHandler() {
+  return toNextJsHandler(auth);
 }
 
-export async function GET(
-  request: NextRequest,
-  context: { params: Promise<{ all: string[] }> },
-) {
+export async function GET(request: NextRequest) {
   // toNextJsHandler expects only the request — params are extracted internally
-  return handler.GET(request);
+  return getHandler().GET(request);
 }
 
-export async function POST(
-  request: NextRequest,
-  context: { params: Promise<{ all: string[] }> },
-) {
+export async function POST(request: NextRequest) {
   const ip = getClientIp(request);
   const url = request.nextUrl.pathname;
 
   // Stricter limits for sign-in (brute-force protection)
   if (url.includes('/sign-in')) {
-    const result = checkRateLimit(ip, 'auth:sign-in', 5, 60_000);
+    const result = await checkRateLimit(ip, 'auth:sign-in', 5, 60_000);
     if (!result.allowed) {
       return NextResponse.json(
         { error: 'Too many login attempts. Please try again later.' },
@@ -48,7 +39,7 @@ export async function POST(
 
   // Moderate limits for sign-up
   if (url.includes('/sign-up')) {
-    const result = checkRateLimit(ip, 'auth:sign-up', 10, 60_000);
+    const result = await checkRateLimit(ip, 'auth:sign-up', 10, 60_000);
     if (!result.allowed) {
       return NextResponse.json(
         { error: 'Too many signup attempts. Please try again later.' },
@@ -64,5 +55,5 @@ export async function POST(
     }
   }
 
-  return handler.POST(request);
+  return getHandler().POST(request);
 }

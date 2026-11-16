@@ -59,6 +59,16 @@ function buildAuthConfig(): BetterAuthOptions {
 
   const baseConfig: BetterAuthOptions = {
     database: getPool(),
+    user: {
+      additionalFields: {
+        role: {
+          type: 'string',
+          required: false,
+          defaultValue: 'member',
+          input: false,
+        },
+      },
+    },
     emailAndPassword: {
       enabled: true,
       requireEmailVerification: hasResend,
@@ -96,8 +106,10 @@ function buildAuthConfig(): BetterAuthOptions {
       },
     },
     trustedOrigins: [
-      'http://localhost:*',
-      'https://localhost:*',
+      // SECURITY: trust localhost only in development — never in production
+      ...(process.env.NODE_ENV !== 'production'
+        ? ['http://localhost:*', 'https://localhost:*']
+        : []),
       ...(process.env.NEXT_PUBLIC_SITE_URL ? [process.env.NEXT_PUBLIC_SITE_URL] : []),
     ],
   };
@@ -141,12 +153,37 @@ function getAuth() {
   return _auth;
 }
 
-// Lazy auth export — only initializes when first accessed at runtime
-export const auth: any = new Proxy({} as any, {
-  get(_, prop) {
-    return (getAuth() as any)[prop as string];
+// Lazy auth export — only initializes when first accessed at runtime.
+// We expose a function that returns the better-auth instance, and copy
+// all instance properties onto the function so callers can use either:
+//   const a = auth();              // call style
+//   const session = await auth.api.getSession(...)  // property style
+// Using a real function (instead of a Proxy) prevents "auth is not a function"
+// errors from Next.js's module loader when the Proxy's apply trap fires before
+// env vars (DATABASE_URL, BETTER_AUTH_SECRET) are available at build time.
+function authFn(..._args: unknown[]): ReturnType<typeof betterAuth> {
+  return getAuth();
+}
+
+// Re-export everything from the better-auth instance for ergonomic use:
+//   auth.api.getSession(...)
+//   auth.handler.GET(req)
+const authProxy: any = authFn;
+authProxy.api = new Proxy({} as any, {
+  get(_t, prop) {
+    return (getAuth() as any).api[prop as string];
   },
 });
+authProxy.handler = new Proxy({} as any, {
+  get(_t, prop) {
+    return (getAuth() as any).handler[prop as string];
+  },
+});
+// Surface any other top-level properties better-auth exposes (e.g. $Infer, options).
+authProxy.__resolve = getAuth;
+authProxy.__raw = getAuth;
+
+export const auth = authProxy as unknown as ReturnType<typeof betterAuth> & (() => ReturnType<typeof betterAuth>);
 
 // Export password validation for use in client-side forms
 export { isWeakPassword };

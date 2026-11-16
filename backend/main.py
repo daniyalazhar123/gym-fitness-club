@@ -1,6 +1,7 @@
 import os
 import time
 import logging
+from datetime import datetime
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -8,6 +9,8 @@ from contextlib import asynccontextmanager
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
+from dotenv import load_dotenv
+from config import get_settings
 from database import init_db
 from routers import chat, ingest
 from security import (
@@ -24,6 +27,9 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 logger = logging.getLogger(__name__)
+
+# Load env vars before anything else needs them
+load_dotenv()
 
 # Add PII-safe filter to all handlers
 pii_filter = PIISafeFilter()
@@ -80,9 +86,11 @@ async def security_headers(request: Request, call_next):
     response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
     if os.getenv("FORCE_HTTPS", "").lower() == "true":
         response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains; preload"
-    # Strip server identification
-    response.headers.pop("Server", None)
-    response.headers.pop("X-Powered-By", None)
+    # Strip server identification (MutableHeaders uses __delitem__, not pop)
+    if "Server" in response.headers:
+        del response.headers["Server"]
+    if "X-Powered-By" in response.headers:
+        del response.headers["X-Powered-By"]
     return response
 
 
@@ -164,10 +172,223 @@ async def stripe_webhook(request: Request):
     event_type = payload.get("type", "unknown")
     logger.info("Stripe webhook received: %s", event_type)
 
-    # TODO: Process Stripe events
-    # e.g., checkout.session.completed, invoice.paid, etc.
+    # Process Stripe events
+    try:
+        await process_stripe_event(payload)
+    except Exception as e:
+        logger.error("Stripe webhook processing failed: %s", e)
+        # Return 200 to avoid Stripe retries for processing errors
+        # In production, use a dead-letter queue or alerting
 
     return {"status": "received"}
+
+
+async def process_stripe_event(payload: dict):
+    """Process Stripe webhook events and update Neon database."""
+    import asyncpg
+
+    settings = get_settings()
+    database_url = settings.database_url
+    if not database_url:
+        logger.error("DATABASE_URL not configured for webhook processing")
+        return
+
+    pool = await asyncpg.create_pool(database_url, min_size=1, max_size=2, command_timeout=10)
+
+    event_type = payload.get("type", "")
+    data = payload.get("data", {}).get("object", {})
+
+    async with pool.acquire() as conn:
+        if event_type == "checkout.session.completed":
+            await handle_checkout_completed(conn, data)
+        elif event_type == "customer.subscription.updated":
+            await handle_subscription_updated(conn, data)
+        elif event_type == "customer.subscription.deleted":
+            await handle_subscription_deleted(conn, data)
+        elif event_type == "invoice.payment_failed":
+            await handle_invoice_payment_failed(conn, data)
+        else:
+            logger.info("Unhandled Stripe event type: %s", event_type)
+
+    await pool.close()
+
+
+async def handle_checkout_completed(conn, session: dict):
+    """Handle checkout.session.completed - create/update membership."""
+    session_id = session.get("id")
+    subscription_id = session.get("subscription")
+    customer_id = session.get("customer")
+    client_reference_id = session.get("client_reference_id")
+    customer_email = session.get("customer_email") or session.get("customer_details", {}).get("email")
+    metadata = session.get("metadata", {})
+    plan = metadata.get("plan", "essential")
+    billing_cycle = metadata.get("billing_cycle", "monthly")
+
+    logger.info("Processing checkout completed: session=%s, sub=%s", session_id, subscription_id)
+
+    if not subscription_id or not customer_id:
+        logger.warning("Missing subscription or customer ID in checkout session")
+        return
+
+    # Get subscription details from Stripe
+    import stripe
+    stripe.api_key = get_settings().stripe_secret_key
+    try:
+        subscription = stripe.Subscription.retrieve(subscription_id)
+    except Exception as e:
+        logger.error("Failed to retrieve subscription %s: %s", subscription_id, e)
+        return
+
+    await upsert_membership_from_subscription(
+        conn,
+        subscription_id=subscription.id,
+        customer_id=customer_id,
+        email=customer_email,
+        user_id=client_reference_id,
+        plan=plan,
+        billing_cycle=billing_cycle,
+        subscription=subscription,
+    )
+
+
+async def handle_subscription_updated(conn, subscription: dict):
+    """Handle customer.subscription.updated - update membership status."""
+    sub_id = subscription.get("id")
+    if not sub_id:
+        return
+
+    logger.info("Processing subscription updated: %s", sub_id)
+
+    await upsert_membership_from_subscription(
+        conn,
+        subscription_id=sub_id,
+        customer_id=subscription.get("customer"),
+        email=subscription.get("customer_email") or subscription.get("items", {}).get("data", [{}])[0].get("price", {}).get("metadata", {}).get("email"),
+        user_id=None,  # Don't overwrite existing user_id
+        plan=subscription.get("items", {}).get("data", [{}])[0].get("price", {}).get("metadata", {}).get("plan", "essential"),
+        billing_cycle=subscription.get("items", {}).get("data", [{}])[0].get("price", {}).get("recurring", {}).get("interval", "monthly"),
+        subscription=subscription,
+    )
+
+
+async def handle_subscription_deleted(conn, subscription: dict):
+    """Handle customer.subscription.deleted - cancel membership."""
+    sub_id = subscription.get("id")
+    if not sub_id:
+        return
+
+    logger.info("Processing subscription deleted: %s", sub_id)
+
+    await conn.execute(
+        """
+        UPDATE memberships
+        SET status = 'cancelled', updated_at = NOW()
+        WHERE stripe_subscription_id = $1
+        """,
+        sub_id,
+    )
+
+
+async def handle_invoice_payment_failed(conn, invoice: dict):
+    """Handle invoice.payment_failed - mark membership as past_due."""
+    subscription_id = invoice.get("subscription")
+    if not subscription_id:
+        return
+
+    logger.info("Processing invoice payment failed for subscription: %s", subscription_id)
+
+    await conn.execute(
+        """
+        UPDATE memberships
+        SET status = 'past_due', updated_at = NOW()
+        WHERE stripe_subscription_id = $1
+        """,
+        subscription_id,
+    )
+
+
+async def upsert_membership_from_subscription(
+    conn,
+    subscription_id: str,
+    customer_id: str | None,
+    email: str | None,
+    user_id: str | None,
+    plan: str,
+    billing_cycle: str,
+    subscription: dict,
+):
+    """Insert or update membership from Stripe subscription object."""
+    # Extract subscription details
+    status = subscription.get("status", "incomplete")
+    current_period_end = subscription.get("current_period_end")
+    price = subscription.get("items", {}).get("data", [{}])[0].get("price", {})
+    price_cents = price.get("unit_amount", 0)
+    recurring = price.get("recurring", {})
+
+    # Map Stripe status to our status
+    status_map = {
+        "active": "active",
+        "trialing": "active",
+        "past_due": "past_due",
+        "canceled": "cancelled",
+        "unpaid": "unpaid",
+        "incomplete": "inactive",
+        "incomplete_expired": "expired",
+    }
+    mapped_status = status_map.get(status, "inactive")
+
+    # Convert timestamps
+    start_date = datetime.fromtimestamp(subscription.get("current_period_start", 0)).strftime("%Y-%m-%d")
+    end_date = datetime.fromtimestamp(current_period_end).strftime("%Y-%m-%d") if current_period_end else None
+    next_billing_date = datetime.fromtimestamp(current_period_end).strftime("%Y-%m-%d") if current_period_end and billing_cycle == "monthly" else None
+    current_period_end_iso = datetime.fromtimestamp(current_period_end).isoformat() if current_period_end else None
+
+    # Get payment method last4 from default payment method
+    payment_last_four = None
+    if subscription.get("default_payment_method"):
+        pm = subscription["default_payment_method"]
+        if isinstance(pm, dict) and pm.get("card", {}).get("last4"):
+            payment_last_four = pm["card"]["last4"]
+
+    # Upsert membership
+    await conn.execute(
+        """
+        INSERT INTO memberships (
+            user_id, email, stripe_customer_id, stripe_subscription_id,
+            plan, status, billing_cycle, current_period_end,
+            price_cents, start_date, end_date, next_billing_date,
+            payment_last_four, created_at, updated_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), NOW())
+        ON CONFLICT (stripe_subscription_id) DO UPDATE SET
+            user_id = COALESCE(EXCLUDED.user_id, memberships.user_id),
+            email = COALESCE(EXCLUDED.email, memberships.email),
+            stripe_customer_id = COALESCE(EXCLUDED.stripe_customer_id, memberships.stripe_customer_id),
+            plan = EXCLUDED.plan,
+            status = EXCLUDED.status,
+            billing_cycle = EXCLUDED.billing_cycle,
+            current_period_end = EXCLUDED.current_period_end,
+            price_cents = EXCLUDED.price_cents,
+            start_date = EXCLUDED.start_date,
+            end_date = EXCLUDED.end_date,
+            next_billing_date = EXCLUDED.next_billing_date,
+            payment_last_four = COALESCE(EXCLUDED.payment_last_four, memberships.payment_last_four),
+            updated_at = NOW()
+        """,
+        user_id,
+        email,
+        customer_id,
+        subscription_id,
+        plan,
+        mapped_status,
+        billing_cycle,
+        current_period_end_iso,
+        price_cents,
+        start_date,
+        end_date,
+        next_billing_date,
+        payment_last_four,
+    )
 
 
 # ─── Health Check ───

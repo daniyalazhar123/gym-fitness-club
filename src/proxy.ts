@@ -7,21 +7,12 @@ const isDev = process.env.NODE_ENV !== 'production';
 /* ─── Content-Security-Policy (must match next.config.ts) ─── */
 const CSP = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''} https://vapi.ai`,
+  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' https: data: blob:",
   "font-src 'self' https://fonts.gstatic.com",
-  [
-    "connect-src 'self'",
-    'https://api.cohere.ai',
-    'https://api.groq.com',
-    'https://api.vapi.ai',
-    'wss://*.vapi.ai',
-    'https://omnidim.io',
-    'wss://*.omnidim.io',
-    'https://api.omnidim.io',
-  ].join(' '),
-  "media-src 'self' blob: https://*.vapi.ai https://*.omnidim.io",
+  ["connect-src 'self'", 'https://api.stripe.com'].join(' '),
+  "media-src 'self' blob:",
   "frame-ancestors 'none'",
   "object-src 'none'",
   "base-uri 'self'",
@@ -29,24 +20,8 @@ const CSP = [
 ].join('; ');
 
 /* ─── Route Protection ─── */
-const protectedPaths = ['/dashboard'];
+const protectedPaths = ['/dashboard', '/admin'];
 const authPaths = ['/login', '/signup'];
-
-/* ─── In-memory rate-limit (per IP, proxy-level) ─── */
-const rlStore = new Map<string, { count: number; reset: number }>();
-
-function checkRateLimit(ip: string, limit = 200, windowMs = 60_000): boolean {
-  const now = Date.now();
-  const key = `px:${ip}`;
-  const entry = rlStore.get(key);
-  if (!entry || now > entry.reset) {
-    rlStore.set(key, { count: 1, reset: now + windowMs });
-    return true;
-  }
-  if (entry.count >= limit) return false;
-  entry.count++;
-  return true;
-}
 
 /* ─── Path sanitization ─── */
 function sanitizePath(pathname: string): string {
@@ -63,20 +38,8 @@ function sanitizePath(pathname: string): string {
 
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  const ip =
-    request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-    request.headers.get('x-real-ip') ||
-    '127.0.0.1';
 
-  /* 1. Rate-limit */
-  if (!checkRateLimit(ip)) {
-    return new NextResponse('Too Many Requests', {
-      status: 429,
-      headers: { 'Retry-After': '60' },
-    });
-  }
-
-  /* 2. Block path traversal */
+  /* 1. Block path traversal */
   const safePath = sanitizePath(pathname);
   if (safePath !== pathname) {
     return NextResponse.redirect(new URL(safePath, request.url));

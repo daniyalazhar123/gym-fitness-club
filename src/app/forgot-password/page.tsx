@@ -21,7 +21,7 @@ export default function ForgotPasswordPage() {
     setError('');
 
     try {
-      const res = await fetch('/api/auth/forgot-password', {
+      await fetch('/api/auth/request-password-reset', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -32,6 +32,7 @@ export default function ForgotPasswordPage() {
 
       // Always show success to prevent email enumeration
       setSubmitted(true);
+      setError('');
     } catch {
       // Still show success — don't reveal whether email exists
       setSubmitted(true);

@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "include": [
+    "next-env.d.ts",
+    "src/lib/*.ts",
+    "src/lib/request-ip.ts",
+    "src/lib/rate-limit.ts",
+    "src/lib/db.ts",
+    "src/lib/booking-events.ts"
+  ],
+  "exclude": ["src/lib/auth.ts", "src/lib/admin.ts", "src/lib/utils.ts", "src/lib/scroll.ts", "src/lib/auth-client.ts"]
+}

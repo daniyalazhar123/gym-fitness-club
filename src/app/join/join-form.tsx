@@ -11,7 +11,6 @@ import { Badge } from '@/components/ui/badge';
 import { StaggerContainer, StaggerItem, Reveal } from '@/components/ui/animated';
 import { config } from '@/config/demo-data';
 import { cn } from '@/lib/utils';
-import { motion, AnimatePresence } from 'framer-motion';
 
 export default function JoinForm() {
   const searchParams = useSearchParams();
@@ -25,7 +24,6 @@ export default function JoinForm() {
     if (initialPlan) initial.plan = initialPlan;
     return initial;
   });
-  const [showCheckout, setShowCheckout] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const steps = config.join.steps;
@@ -38,12 +36,28 @@ export default function JoinForm() {
     e.preventDefault();
     if (currentStep === steps.length - 1) {
       setIsSubmitting(true);
-      setShowCheckout(true);
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      setIsSubmitting(false);
-      setShowCheckout(false);
-      setCurrentStep(0);
-      setFormData({});
+      try {
+        const response = await fetch('/api/checkout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            plan: formData.plan,
+            billing: formData.billing || 'monthly',
+          }),
+        });
+        const data = await response.json();
+        if (data.url) {
+          // Redirect to real Stripe Checkout
+          window.location.href = data.url;
+        } else {
+          throw new Error(data.error || 'Checkout failed');
+        }
+      } catch (err) {
+        console.error('[Checkout] Error:', err);
+        setIsSubmitting(false);
+        setCurrentStep(0);
+        setFormData({});
+      }
     } else {
       setCurrentStep(prev => prev + 1);
     }
@@ -384,57 +398,6 @@ export default function JoinForm() {
         </Reveal>
       </Section>
 
-      <AnimatePresence>
-        {showCheckout && (
-          <motion.div
-            className="fixed inset-0 z-[var(--z-modal-backdrop)] bg-black/60 backdrop-blur-sm overflow-y-auto"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="checkout-title"
-          >
-            <motion.div
-              className="relative mx-auto my-8 sm:my-20 max-w-md w-[calc(100%-2rem)]"
-              initial={{ opacity: 0, scale: 0.96, y: 12 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 12 }}
-              transition={{ duration: 0.3, ease: [0.34, 1.56, 0.64, 1.0] }}
-            >
-              <div className="glass-strong rounded-[var(--radius-card)] overflow-hidden metallic-border-subtle shadow-[var(--shadow-overlay)] ring-1 ring-white/5">
-                <div className="p-6 border-b border-border">
-                  <Heading id="checkout-title" level={3} className="text-lg">Processing Membership</Heading>
-                </div>
-                <div className="p-6 text-center space-y-6">
-                  <motion.div
-                    className="w-20 h-20 rounded-full bg-primary/10 flex items-center justify-center mx-auto"
-                    animate={{ rotate: [0, 360] }}
-                    transition={{ duration: 2, repeat: Infinity, ease: 'linear' }}
-                  >
-                    <svg className="w-10 h-10 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 19a2 2 0 01-2-2V7a2 2 0 012-2h6a2 2 0 012 2v10a2 2 0 01-2 2h-6z" />
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19V7m6 12V7" />
-                    </svg>
-                  </motion.div>
-                  <Heading level={3}>Creating Your Membership</Heading>
-                  <Text variant="body" muted>
-                    {selectedTier ? `Setting up your ${selectedTier.name} membership...` : 'Setting up your membership...'}
-                  </Text>
-                  <div className="w-48 h-2 bg-muted rounded-full overflow-hidden mx-auto">
-                    <motion.div
-                      className="h-full bg-primary rounded-full"
-                      animate={{ width: ['0%', '100%'] }}
-                      transition={{ duration: 1.5, ease: 'easeInOut' }}
-                    />
-                  </div>
-                  <Text variant="small" muted>This will just take a moment...</Text>
-                </div>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
     </div>
   );
 }

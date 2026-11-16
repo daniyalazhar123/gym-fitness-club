@@ -11,6 +11,7 @@ Provides:
 import hmac
 import hashlib
 import re
+import time
 import logging
 from typing import Optional
 from fastapi import Request, HTTPException
@@ -87,8 +88,8 @@ def verify_omnidim_webhook(
     request: Request,
 ) -> bool:
     """Verify OmniDimension webhook signature."""
-    import os
-    secret = os.getenv("OMNIDIM_WEBHOOK_SECRET", "")
+    from config import get_settings
+    secret = get_settings().omnidim_webhook_secret
     if not secret:
         logger.warning("OMNIDIM_WEBHOOK_SECRET not configured — skipping verification")
         return False
@@ -103,8 +104,8 @@ def verify_stripe_webhook(
     sig_header: str,
 ) -> bool:
     """Verify Stripe webhook signature (Stripe-Signature header format)."""
-    import os
-    secret = os.getenv("STRIPE_WEBHOOK_SECRET", "")
+    from config import get_settings
+    secret = get_settings().stripe_webhook_secret
     if not secret:
         logger.warning("STRIPE_WEBHOOK_SECRET not configured — skipping verification")
         return False
@@ -116,6 +117,16 @@ def verify_stripe_webhook(
     signature_v1 = elements.get("v1", "")
 
     if not timestamp or not signature_v1:
+        return False
+
+    # SECURITY: Enforce a 5-minute tolerance to prevent replay attacks.
+    # Rejects any signed payload whose timestamp is too far from now.
+    try:
+        ts = int(timestamp)
+    except ValueError:
+        return False
+    if abs(time.time() - ts) > 300:
+        logger.warning("Stripe webhook timestamp outside 5-min tolerance — rejected (possible replay)")
         return False
 
     signed_payload = f"{timestamp}.{payload_body.decode('utf-8')}"

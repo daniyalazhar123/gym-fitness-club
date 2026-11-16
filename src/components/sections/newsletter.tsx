@@ -16,8 +16,26 @@ export function NewsletterSection() {
     e.preventDefault();
     if (!email) return;
     setStatus('submitting');
+
     try {
-      await new Promise(resolve => setTimeout(resolve, 1000));
+      const res = await fetch('/api/newsletter', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email }),
+      });
+
+      const data = await res.json();
+
+      if (res.status === 429) {
+        setStatus('error');
+        return;
+      }
+
+      if (!res.ok) {
+        setStatus('error');
+        return;
+      }
+
       setStatus('success');
       setEmail('');
     } catch {

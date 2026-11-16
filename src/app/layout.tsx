@@ -1,11 +1,14 @@
 import type { Metadata, Viewport } from 'next';
-import { Barlow_Condensed, Barlow, JetBrains_Mono } from 'next/font/google';
+import { Barlow_Condensed, Barlow, JetBrains_Mono, Geist } from 'next/font/google';
 import './globals.css';
 import { Header } from '@/components/ui/header';
 import { Footer } from '@/components/ui/footer';
 import { Chatbot } from '@/components/ui/chatbot';
 import { VoiceAgent } from '@/components/ui/voice-agent';
 import { CookieConsent } from '@/components/ui/cookie-consent';
+import { cn } from "@/lib/utils";
+
+const geist = Geist({subsets:['latin'],variable:'--font-sans'});
 
 const barlowCondensed = Barlow_Condensed({
   subsets: ['latin'],
@@ -58,7 +61,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={`${barlowCondensed.variable} ${barlow.variable} ${jetbrainsMono.variable}`} suppressHydrationWarning data-scroll-behavior="smooth">
+    <html lang="en" className={cn(barlowCondensed.variable, barlow.variable, jetbrainsMono.variable, "font-sans", geist.variable)} suppressHydrationWarning data-scroll-behavior="smooth">
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />

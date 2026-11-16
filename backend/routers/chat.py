@@ -3,6 +3,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from slowapi import Limiter
 from slowapi.util import get_remote_address
+from agents.exceptions import MaxTurnsExceeded
 from services.rag_agent import run_rag
 from security import sanitize_text_input
 
@@ -44,6 +45,15 @@ async def chat(request: Request, payload: AgentQuery):
         )
     except HTTPException:
         raise
+    except MaxTurnsExceeded:
+        # Agent got stuck in a loop — return a graceful fallback instead of 500
+        logger.warning("MaxTurnsExceeded for query: %s", clean_query[:100])
+        return AgentResponse(
+            status="success",
+            answer="I need a moment to think about that. Could you rephrase your question, or try again in a moment?",
+            sources=[],
+            confidence=0.0,
+        )
     except Exception as err:
         logger.error("Chat error: %s", err, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")

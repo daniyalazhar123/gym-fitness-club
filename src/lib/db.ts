@@ -2,14 +2,22 @@ import { neon, NeonQueryFunction } from '@neondatabase/serverless';
 
 // Lazy initialization — avoids crashing during build when env vars aren't available
 let _sql: NeonQueryFunction<boolean, boolean> | null = null;
+let _schemaInitialized = false;
+
+function getDbUrl(): string {
+  const url = process.env.DATABASE_URL;
+  if (!url) {
+    throw new Error('DATABASE_URL environment variable is required');
+  }
+  return url;
+}
 
 function getSql(): NeonQueryFunction<boolean, boolean> {
   if (!_sql) {
-    const url = process.env.DATABASE_URL;
-    if (!url) {
-      throw new Error('DATABASE_URL environment variable is required');
-    }
+    const url = getDbUrl();
     _sql = neon(url);
+    // Initialize schema on first connection
+    ensureSchema().catch(console.error);
   }
   return _sql;
 }
@@ -21,6 +29,8 @@ export function sql(strings: TemplateStringsArray, ...values: unknown[]) {
 }
 
 export async function ensureSchema() {
+  if (_schemaInitialized) return;
+
   const db = getSql();
   await db`
     CREATE TABLE IF NOT EXISTS leads (
@@ -59,6 +69,159 @@ export async function ensureSchema() {
       status TEXT NOT NULL DEFAULT 'pending'
     )
   `;
+
+  // Postgres-backed rate limiter shared by all serverless instances.
+  await db`
+    CREATE TABLE IF NOT EXISTS rate_limits (
+      key TEXT PRIMARY KEY,
+      window_start TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      count INTEGER NOT NULL DEFAULT 0
+    )
+  `;
+  await db`
+    CREATE INDEX IF NOT EXISTS rate_limits_window_start_idx
+    ON rate_limits (window_start)
+  `;
+
+  // Durable booking event outbox (replaces the former in-memory Kafka mock).
+  await db`
+    CREATE TABLE IF NOT EXISTS booking_events (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      booking_id UUID NOT NULL,
+      user_id TEXT NOT NULL,
+      class_id TEXT NOT NULL,
+      class_name TEXT NOT NULL,
+      class_date DATE NOT NULL,
+      event_type TEXT NOT NULL DEFAULT 'received'
+        CHECK (event_type IN ('received', 'preparing', 'dispatched')),
+      processed_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+  await db`
+    CREATE INDEX IF NOT EXISTS booking_events_pending_idx
+    ON booking_events (created_at)
+    WHERE processed_at IS NULL
+  `;
+
+  // Newsletter subscribers table
+  await db`
+    CREATE TABLE IF NOT EXISTS newsletter_subscribers (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      email TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'newsletter_form',
+      ip_address TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+  await db`
+    CREATE UNIQUE INDEX IF NOT EXISTS newsletter_subscribers_email_idx
+    ON newsletter_subscribers (email)
+  `;
+
+  // Bookings table
+  await db`
+    CREATE TABLE IF NOT EXISTS bookings (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id TEXT,
+      guest_email TEXT,
+      class_id TEXT NOT NULL,
+      class_name TEXT NOT NULL,
+      class_date DATE NOT NULL,
+      class_time TIME NOT NULL,
+      trainer TEXT NOT NULL,
+      location TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'confirmed',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+  await db`
+    CREATE INDEX IF NOT EXISTS bookings_user_id_idx ON bookings (user_id)
+  `;
+  await db`
+    CREATE INDEX IF NOT EXISTS bookings_guest_email_idx ON bookings (guest_email)
+  `;
+  await db`
+    CREATE INDEX IF NOT EXISTS bookings_class_date_idx ON bookings (class_date)
+  `;
+
+  // Memberships table
+  await db`
+    CREATE TABLE IF NOT EXISTS memberships (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id TEXT UNIQUE,
+      email TEXT,
+      stripe_customer_id TEXT,
+      stripe_subscription_id TEXT,
+      plan TEXT NOT NULL CHECK (plan IN ('essential', 'performance', 'elite')),
+      status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive', 'expired', 'cancelled', 'past_due', 'unpaid')),
+      billing_cycle TEXT NOT NULL DEFAULT 'monthly' CHECK (billing_cycle IN ('monthly', 'annual')),
+      current_period_end TIMESTAMPTZ,
+      price_cents INTEGER NOT NULL,
+      start_date DATE NOT NULL,
+      end_date DATE,
+      next_billing_date DATE,
+      payment_method TEXT,
+      payment_last_four TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+  await db`
+    CREATE INDEX IF NOT EXISTS memberships_user_id_idx ON memberships (user_id)
+  `;
+  await db`
+    CREATE INDEX IF NOT EXISTS memberships_email_idx ON memberships (email)
+  `;
+  await db`
+    CREATE INDEX IF NOT EXISTS memberships_status_idx ON memberships (status)
+  `;
+  await db`
+    CREATE INDEX IF NOT EXISTS memberships_stripe_sub_idx ON memberships (stripe_subscription_id)
+  `;
+
+  // Better Auth creates the "user" table; add the role column when present.
+  await db`
+    DO $$
+    BEGIN
+      IF to_regclass('public."user"') IS NOT NULL THEN
+        ALTER TABLE "user" ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'member';
+      END IF;
+    END $$;
+  `;
+
+  _schemaInitialized = true;
+}
+
+export type UserRole = 'member' | 'admin';
+
+export async function ensureUserRoleColumn(): Promise<void> {
+  const db = getSql();
+  await db`
+    DO $$
+    BEGIN
+      IF to_regclass('public."user"') IS NOT NULL THEN
+        ALTER TABLE "user" ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'member';
+      END IF;
+    END $$;
+  `;
+}
+
+export async function getUserRole(userId: string): Promise<UserRole> {
+  await ensureUserRoleColumn();
+  const db = getSql();
+  const rows = (await db`
+    SELECT role FROM "user" WHERE id = ${userId} LIMIT 1
+  `) as unknown as Array<{ role?: string }>;
+  return rows[0]?.role === 'admin' ? 'admin' : 'member';
+}
+
+export async function setUserRole(userId: string, role: UserRole): Promise<void> {
+  await ensureUserRoleColumn();
+  const db = getSql();
+  await db`
+    UPDATE "user" SET role = ${role}, "updatedAt" = NOW() WHERE id = ${userId}
+  `;
 }
 
 export interface Lead {
@@ -91,6 +254,312 @@ export async function getLeads(limit = 50): Promise<Lead[]> {
     LIMIT ${limit}
   `;
   return rows as Lead[];
+}
+
+export interface NewsletterSubscriber {
+  id: string;
+  email: string;
+  source: string;
+  ip_address?: string;
+  created_at: string;
+}
+
+export async function insertNewsletterSubscriber(
+  subscriber: Omit<NewsletterSubscriber, 'id' | 'created_at'>
+): Promise<NewsletterSubscriber> {
+  const db = getSql();
+  const rows = await db`
+    INSERT INTO newsletter_subscribers (email, source, ip_address)
+    VALUES (${subscriber.email}, ${subscriber.source}, ${subscriber.ip_address ?? null})
+    ON CONFLICT (email) DO UPDATE SET source = EXCLUDED.source, ip_address = EXCLUDED.ip_address
+    RETURNING id, email, source, ip_address, created_at::text AS created_at
+  `;
+  return (rows as unknown as NewsletterSubscriber[])[0];
+}
+
+export async function getNewsletterSubscribers(limit = 50): Promise<NewsletterSubscriber[]> {
+  const db = getSql();
+  const rows = await db`
+    SELECT id, email, source, ip_address, created_at::text AS created_at
+    FROM newsletter_subscribers
+    ORDER BY created_at DESC
+    LIMIT ${limit}
+  `;
+  return rows as NewsletterSubscriber[];
+}
+
+export interface Booking {
+  id: string;
+  user_id: string | null;
+  guest_email: string;
+  class_id: string;
+  class_name: string;
+  class_date: string;
+  class_time: string;
+  trainer: string;
+  location: string;
+  status: string;
+  created_at: string;
+}
+
+export async function insertBooking(booking: Omit<Booking, 'id' | 'created_at'>): Promise<Booking> {
+  const db = getSql();
+  const rows = await db`
+    INSERT INTO bookings (user_id, guest_email, class_id, class_name, class_date, class_time, trainer, location, status)
+    VALUES (${booking.user_id ?? null}, ${booking.guest_email}, ${booking.class_id}, ${booking.class_name}, ${booking.class_date}, ${booking.class_time}, ${booking.trainer}, ${booking.location}, ${booking.status})
+    RETURNING id, user_id, guest_email, class_id, class_name, class_date, class_time, trainer, location, status, created_at::text AS created_at
+  `;
+  return (rows as unknown as Booking[])[0];
+}
+
+export async function getBookingsByUser(userId: string, email?: string, limit = 50): Promise<Booking[]> {
+  const db = getSql();
+  const rows = await db`
+    SELECT id, user_id, guest_email, class_id, class_name, class_date, class_time, trainer, location, status, created_at::text AS created_at
+    FROM bookings
+    WHERE user_id = ${userId}
+       OR (${email ?? null}::text IS NOT NULL AND guest_email = ${email ?? null}::text)
+    ORDER BY created_at DESC
+    LIMIT ${limit}
+  `;
+  return rows as Booking[];
+}
+
+export async function getBookingCountForClass(class_id: string, date: string): Promise<number> {
+  const db = getSql();
+  const rows = (await db`
+    SELECT COUNT(*)::int as cnt FROM bookings
+    WHERE class_id = ${class_id} AND class_date = ${date} AND status = 'confirmed'
+  `) as any;
+  return Number(rows[0]?.cnt ?? 0);
+}
+
+// ─── Memberships ───
+
+export type MembershipPlan = 'essential' | 'performance' | 'elite';
+export type MembershipStatus = 'active' | 'inactive' | 'expired' | 'cancelled' | 'past_due' | 'unpaid';
+export type BillingCycle = 'monthly' | 'annual';
+
+export interface Membership {
+  id: string;
+  user_id: string | null;
+  email: string | null;
+  stripe_customer_id: string | null;
+  stripe_subscription_id: string | null;
+  plan: MembershipPlan;
+  status: MembershipStatus;
+  billing_cycle: BillingCycle;
+  current_period_end: string | null;
+  price_cents: number;
+  start_date: string;
+  end_date: string | null;
+  next_billing_date: string | null;
+  payment_method: string | null;
+  payment_last_four: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+// Plan pricing in cents
+export const MEMBERSHIP_PRICING: Record<MembershipPlan, Record<BillingCycle, number>> = {
+  essential: { monthly: 7900, annual: 79000 },
+  performance: { monthly: 14900, annual: 149000 },
+  elite: { monthly: 29900, annual: 299000 },
+};
+
+export function getMembershipPrice(plan: MembershipPlan, billingCycle: BillingCycle): number {
+  return MEMBERSHIP_PRICING[plan]?.[billingCycle] ?? 0;
+}
+
+export function formatMembershipPrice(cents: number): string {
+  return `$${(cents / 100).toFixed(0)}`;
+}
+
+export async function getMembershipByUserId(userId: string): Promise<Membership | null> {
+  const db = getSql();
+  const rows = (await db`
+    SELECT id, user_id, email, stripe_customer_id, stripe_subscription_id,
+           plan, status, billing_cycle, current_period_end,
+           price_cents, start_date::text AS start_date, end_date::text AS end_date,
+           next_billing_date::text AS next_billing_date,
+           payment_method, payment_last_four,
+           created_at::text AS created_at, updated_at::text AS updated_at
+    FROM memberships
+    WHERE user_id = ${userId}
+  `) as any;
+  if (!rows || rows.length === 0) {
+    return null;
+  }
+  return rows[0] as Membership;
+}
+
+export async function createMembership(
+  userId: string,
+  plan: MembershipPlan,
+  billingCycle: BillingCycle,
+  paymentMethod?: string,
+  paymentLastFour?: string
+): Promise<Membership> {
+  const db = getSql();
+  const priceCents = getMembershipPrice(plan, billingCycle);
+  const startDate = new Date().toISOString().split('T')[0];
+  const endDate = new Date(Date.now() + (billingCycle === 'annual' ? 365 : 30) * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+  const nextBillingDate = billingCycle === 'monthly'
+    ? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
+    : null;
+
+  const rows = (await db`
+    INSERT INTO memberships (
+      user_id, plan, status, billing_cycle, price_cents,
+      start_date, end_date, next_billing_date,
+      payment_method, payment_last_four
+    )
+    VALUES (
+      ${userId}, ${plan}, 'active', ${billingCycle}, ${priceCents},
+      ${startDate}, ${endDate}, ${nextBillingDate},
+      ${paymentMethod ?? null}, ${paymentLastFour ?? null}
+    )
+    ON CONFLICT (user_id) DO UPDATE SET
+      plan = EXCLUDED.plan,
+      status = 'active',
+      billing_cycle = EXCLUDED.billing_cycle,
+      price_cents = EXCLUDED.price_cents,
+      start_date = EXCLUDED.start_date,
+      end_date = EXCLUDED.end_date,
+      next_billing_date = EXCLUDED.next_billing_date,
+      payment_method = EXCLUDED.payment_method,
+      payment_last_four = EXCLUDED.payment_last_four,
+      updated_at = NOW()
+    RETURNING id, user_id, plan, status, billing_cycle, price_cents,
+              start_date::text AS start_date, end_date::text AS end_date,
+              next_billing_date::text AS next_billing_date,
+              payment_method, payment_last_four,
+              created_at::text AS created_at, updated_at::text AS updated_at
+  `) as any;
+  return rows[0] as Membership;
+}
+
+export async function updateMembershipStatus(
+  userId: string,
+  status: MembershipStatus
+): Promise<Membership | null> {
+  const db = getSql();
+  const rows = (await db`
+    UPDATE memberships
+    SET status = ${status}, updated_at = NOW()
+    WHERE user_id = ${userId}
+    RETURNING id, user_id, plan, status, billing_cycle, price_cents,
+              start_date::text AS start_date, end_date::text AS end_date,
+              next_billing_date::text AS next_billing_date,
+              payment_method, payment_last_four,
+              created_at::text AS created_at, updated_at::text AS updated_at
+  `) as any;
+  if (!rows || rows.length === 0) {
+    return null;
+  }
+  return rows[0] as Membership;
+}
+
+export async function getAllMemberships(limit = 100): Promise<Membership[]> {
+  const db = getSql();
+  const rows = (await db`
+    SELECT id, user_id, email, stripe_customer_id, stripe_subscription_id,
+           plan, status, billing_cycle, current_period_end,
+           price_cents, start_date::text AS start_date, end_date::text AS end_date,
+           next_billing_date::text AS next_billing_date,
+           payment_method, payment_last_four,
+           created_at::text AS created_at, updated_at::text AS updated_at
+    FROM memberships
+    ORDER BY created_at DESC
+    LIMIT ${limit}
+  `) as any;
+  return rows as Membership[];
+}
+
+// ─── Stripe Webhook Helpers ───
+
+export async function upsertMembershipFromStripeCustomer(customerId: string, email: string): Promise<void> {
+  const db = getSql();
+  await db`
+    UPDATE memberships
+    SET email = ${email}, updated_at = NOW()
+    WHERE stripe_customer_id = ${customerId}
+  `;
+}
+
+export async function upsertMembershipFromSubscription(
+  subscriptionId: string,
+  data: {
+    customer_id: string | null;
+    email: string | null;
+    plan: MembershipPlan;
+    status: string;
+    billing_cycle: 'monthly' | 'annual';
+    current_period_end: string | null;
+    price_cents: number;
+    start_date: string;
+    end_date: string | null;
+    next_billing_date: string | null;
+    payment_last_four: string | null;
+  }
+): Promise<Membership | null> {
+  const db = getSql();
+
+  // Find by Stripe subscription ID
+  const existing = (await db`
+    SELECT * FROM memberships WHERE stripe_subscription_id = ${subscriptionId}
+  `) as any;
+
+  if (existing && existing.length > 0) {
+    const row = existing[0];
+    const result = (await db`
+      UPDATE memberships
+      SET
+        email = ${data.email ?? row.email},
+        stripe_customer_id = ${data.customer_id ?? row.stripe_customer_id},
+        plan = ${data.plan},
+        status = ${data.status},
+        billing_cycle = ${data.billing_cycle},
+        current_period_end = ${data.current_period_end},
+        price_cents = ${data.price_cents},
+        start_date = ${data.start_date},
+        end_date = ${data.end_date},
+        next_billing_date = ${data.next_billing_date},
+        payment_last_four = ${data.payment_last_four ?? row.payment_last_four},
+        updated_at = NOW()
+      WHERE id = ${row.id}
+      RETURNING id, user_id, email, stripe_customer_id, stripe_subscription_id,
+                plan, status, billing_cycle, current_period_end,
+                price_cents, start_date::text AS start_date, end_date::text AS end_date,
+                next_billing_date::text AS next_billing_date,
+                payment_method, payment_last_four,
+                created_at::text AS created_at, updated_at::text AS updated_at
+    `) as any;
+    return result[0] as Membership;
+  }
+
+  // Create new membership from subscription
+  const rows = (await db`
+    INSERT INTO memberships (
+      email, stripe_customer_id, stripe_subscription_id,
+      plan, status, billing_cycle, current_period_end,
+      price_cents, start_date, end_date, next_billing_date,
+      payment_last_four
+    )
+    VALUES (
+      ${data.email}, ${data.customer_id}, ${subscriptionId},
+      ${data.plan}, ${data.status}, ${data.billing_cycle}, ${data.current_period_end},
+      ${data.price_cents}, ${data.start_date}, ${data.end_date}, ${data.next_billing_date},
+      ${data.payment_last_four}
+    )
+    RETURNING id, user_id, email, stripe_customer_id, stripe_subscription_id,
+              plan, status, billing_cycle, current_period_end,
+              price_cents, start_date::text AS start_date, end_date::text AS end_date,
+              next_billing_date::text AS next_billing_date,
+              payment_method, payment_last_four,
+              created_at::text AS created_at, updated_at::text AS updated_at
+  `) as any;
+  return rows[0] as Membership;
 }
 
 // ─── Audit Logging ───

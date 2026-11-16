@@ -5,7 +5,7 @@ import { Section } from '@/components/ui/section';
 import { StaggerContainer, StaggerItem, Reveal } from '@/components/ui/animated';
 import { Heading } from '@/components/ui/typography/heading';
 import { Text } from '@/components/ui/typography/text';
-import { Card, CardContent, CardMedia } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Image } from '@/components/ui/image';
 import { Link } from '@/components/ui/typography/link';
@@ -49,7 +49,7 @@ export function ProgramsShowcase() {
             {featuredPrograms.map((program) => (
               <StaggerItem key={program.slug}>
                 <Card className="h-full flex flex-col overflow-hidden group">
-                  <CardMedia aspectRatio="video" className="relative overflow-hidden">
+                  <div className="aspect-video relative overflow-hidden">
                     <Image
                       src={program.image.src}
                       alt={program.image.alt}
@@ -66,7 +66,7 @@ export function ProgramsShowcase() {
                         {DIFFICULTY_LEVELS[program.difficulty].label}
                       </Badge>
                     </div>
-                  </CardMedia>
+                  </div>
                   <CardContent className="flex-1 flex flex-col pt-6">
                     <Heading level={3} className="mb-2 line-clamp-2">
                       {program.title}

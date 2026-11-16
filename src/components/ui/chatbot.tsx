@@ -8,7 +8,7 @@ interface Message {
   id: string;
   role: 'user' | 'assistant';
   content: string;
-  sources?: { id: string; category: string; title: string }[];
+  sources?: string[];
 }
 
 /**
@@ -56,10 +56,12 @@ function renderSanitizedContent(text: string): React.ReactNode[] {
 }
 
 const suggestedQuestions = [
-  'What programs do you offer?',
-  'How much does membership cost?',
-  'What are your hours?',
+  'What membership plans do you offer?',
+  'How much is the Performance plan?',
+  'What classes are available?',
   'Tell me about the trainers',
+  'What are your gym hours?',
+  'How do I book a class?',
 ];
 
 export function Chatbot() {
@@ -102,14 +104,38 @@ export function Chatbot() {
     setInput('');
     setIsLoading(true);
 
+    // SECURITY: AbortController + 10s timeout — never hang the UI on a slow backend
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10_000);
+
     try {
-      const res = await fetch('/api/chat', {
+      const res = await fetch('/api/agent/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: text }),
+        body: JSON.stringify({
+          query: text,
+          tenant_slug: 'default', // matches backend ingest_gym_data.py tenant_slug
+        }),
+        signal: controller.signal,
       });
 
-      if (!res.ok) throw new Error('Failed to get response');
+      clearTimeout(timeout);
+
+      if (res.status === 429) {
+        // Backend enforces 20 req/min. Show a clear "please wait" message.
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `ratelimit-${Date.now()}`,
+            role: 'assistant',
+            content:
+              "I'm getting a lot of questions right now. Please wait a moment and try again.",
+          },
+        ]);
+        return;
+      }
+
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
       const data = await res.json();
 
@@ -121,17 +147,23 @@ export function Chatbot() {
         id: `assistant-${Date.now()}`,
         role: 'assistant',
         content: assistantContent.slice(0, 2000), // Cap response length
-        sources: Array.isArray(data.sources) ? data.sources : [],
+        sources: Array.isArray(data.sources)
+          ? data.sources.filter((s: unknown) => typeof s === 'string')
+          : [],
       };
 
       setMessages((prev) => [...prev, assistantMessage]);
-    } catch {
+    } catch (err) {
+      clearTimeout(timeout);
+      const isAbort = err instanceof Error && err.name === 'AbortError';
       setMessages((prev) => [
         ...prev,
         {
           id: `error-${Date.now()}`,
           role: 'assistant',
-          content: 'Sorry, something went wrong. Please try again.',
+          content: isAbort
+            ? 'The assistant is taking longer than expected. Please try again in a moment.'
+            : "I'm having trouble connecting right now. Please check your connection and try again.",
         },
       ]);
     } finally {
@@ -248,10 +280,10 @@ export function Chatbot() {
                     <div className="flex flex-wrap gap-1 px-1">
                       {msg.sources.map((s) => (
                         <span
-                          key={s.id}
+                          key={s}
                           className="text-[10px] px-2 py-0.5 rounded-full bg-muted/50 text-muted-foreground border border-border/50"
                         >
-                          {sanitizeContent(s.title)}
+                          {sanitizeContent(s)}
                         </span>
                       ))}
                     </div>

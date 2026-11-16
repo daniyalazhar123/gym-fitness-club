@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -9,6 +9,7 @@ export default function ContactForm() {
   const [formData, setFormData] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSent, setIsSent] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const handleChange = (name: string, value: string) => {
     setFormData(prev => ({ ...prev, [name]: value }));
@@ -17,10 +18,35 @@ export default function ContactForm() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
-    await new Promise(resolve => setTimeout(resolve, 1000));
-    setIsSubmitting(false);
-    setFormData({});
-    setIsSent(true);
+    setError(null);
+
+    try {
+      const res = await fetch('/api/contact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: formData.name,
+          email: formData.email,
+          phone: formData.phone,
+          message: formData.message,
+        }),
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        setError(data.error || 'Failed to send message. Please try again.');
+        setIsSubmitting(false);
+        return;
+      }
+
+      setFormData({});
+      setIsSent(true);
+    } catch {
+      setError('Network error. Please check your connection and try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -94,8 +120,13 @@ export default function ContactForm() {
           Thank you! Your message has been sent. We&apos;ll respond within 24 hours.
         </p>
       )}
+      {error && (
+        <p className="text-center text-sm text-destructive font-medium" role="alert">
+          {error}
+        </p>
+      )}
       <p className="text-center text-xs text-muted-foreground text-wrap w-full">
-        By submitting, you agree to our Privacy Policy. We'll respond within 24 hours.
+        By submitting, you agree to our Privacy Policy. We&apos;ll respond within 24 hours.
       </p>
     </form>
   );

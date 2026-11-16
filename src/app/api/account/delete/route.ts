@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { logAuditEvent, requestAccountDeletion } from '@/lib/db';
 import { checkRateLimit } from '@/lib/rate-limit';
+import { getClientIp } from '@/lib/request-ip';
 
 /**
  * Account deletion request endpoint.
@@ -18,8 +19,8 @@ export async function POST(request: NextRequest) {
   }
 
   // Rate limit: 3 deletion requests per hour
-  const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
-  const rl = checkRateLimit(`delete:${session.user.id}`, 'account:delete', 3, 60 * 60 * 1000);
+  const ip = getClientIp(request);
+  const rl = await checkRateLimit(session.user.id, 'account:delete', 3, 60 * 60 * 1000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: 'Too many deletion requests. Please try again later.' },
@@ -54,7 +55,7 @@ export async function POST(request: NextRequest) {
       resource: 'user',
       result: 'failure',
       ip_address: ip,
-      metadata: { error: error instanceof Error ? error.message : 'unknown' },
+      metadata: { reason: 'processing_error' },
     });
 
     return NextResponse.json(

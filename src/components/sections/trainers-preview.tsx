@@ -5,7 +5,7 @@ import { Section } from '@/components/ui/section';
 import { StaggerContainer, StaggerItem, Reveal } from '@/components/ui/animated';
 import { Heading } from '@/components/ui/typography/heading';
 import { Text } from '@/components/ui/typography/text';
-import { Card, CardContent, CardMedia } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Image } from '@/components/ui/image';
 import { Link } from '@/components/ui/typography/link';
@@ -48,7 +48,7 @@ export function TrainersPreview() {
             {featuredTrainers.map((trainer) => (
               <StaggerItem key={trainer.slug}>
                 <Card className="h-full flex flex-col overflow-hidden">
-                   <CardMedia aspectRatio="portrait" className="bg-muted">
+                   <div className="aspect-[3/4] bg-muted">
                     <Image
                       src={trainer.image.src}
                       alt={trainer.image.alt}
@@ -57,7 +57,7 @@ export function TrainersPreview() {
                       sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
                     />
                     <div className="absolute inset-0 z-10 bg-gradient-to-t from-black/90 via-black/40 to-transparent pointer-events-none" aria-hidden="true" />
-                  </CardMedia>
+                  </div>
                   <CardContent className="flex-1 flex flex-col pt-6 text-center">
                     <Heading level={3} className="mb-1">
                       {trainer.name}

@@ -59,7 +59,13 @@ backend/**/__pycache__/
 # IDE / tooling directories
 .freebuff/
 .opencode/
+.claude/
 .vscode/
 .idea/
 *.swp
 *.swo
+
+# repair working artifacts
+build-log.txt
+tc-baseline.txt
+lint-baseline.txt

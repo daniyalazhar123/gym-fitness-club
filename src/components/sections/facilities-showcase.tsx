@@ -6,7 +6,7 @@ import { Section } from '@/components/ui/section';
 import { StaggerContainer, StaggerItem, Reveal } from '@/components/ui/animated';
 import { Heading } from '@/components/ui/typography/heading';
 import { Text } from '@/components/ui/typography/text';
-import { Card, CardContent, CardMedia } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Image } from '@/components/ui/image';
 import { config } from '@/config/demo-data';
@@ -49,7 +49,7 @@ export function FacilitiesShowcase() {
             {featuredFacilities.map((facility) => (
               <StaggerItem key={facility.id}>
                 <Card className="h-full flex flex-col overflow-hidden group">
-                  <CardMedia aspectRatio="video" className="relative overflow-hidden">
+                  <div className="aspect-video relative overflow-hidden">
                     <Image
                       src={facility.images[0]?.src}
                       alt={facility.images[0]?.alt}
@@ -69,7 +69,7 @@ export function FacilitiesShowcase() {
                         {facility.capacity}
                       </span>
                     </div>
-                  </CardMedia>
+                  </div>
                   <CardContent className="flex-1 flex flex-col pt-6">
                     <Heading level={3} className="mb-2">
                       {facility.name}

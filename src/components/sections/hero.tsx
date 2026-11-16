@@ -9,8 +9,147 @@ import { cn } from '@/lib/utils';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { motion, useScroll, useTransform, useSpring } from 'framer-motion';
 
-const MotionLink = motion.create(Link);
+// --- Magic UI: Meteor Background Effect ---
+const Meteor = ({ speed = 6, size = 1 }) => {
+  const reducedMotion = useReducedMotion();
+  return (
+    <motion.div
+      className="fixed inset-0 pointer-events-none overflow-hidden"
+      animate={reducedMotion ? undefined : {
+        x: [-200, 200],
+        rotation: [0, 360],
+        opacity: [0.3, 0.7],
+        transition: {
+          duration: 20 + speed,
+          easing: 'linear',
+          repeat: Infinity,
+        },
+      }}
+      style={{ animationDelay: `${Math.random() * 20}s` }}
+    >
+      <motion.div
+        className="absolute rounded-full bg-white"
+        style={{
+          bottom: '-10%',
+          left: `${Math.random() * 100}%`,
+          width: `${size * 20}px`,
+          height: `${size * 20}px`,
+          opacity: reducedMotion ? 0 : 0.03,
+          filter: `blur(${size * 4}px)`,
+        }}
+        animate={reducedMotion ? undefined : {
+          translateY: ['-10%', '110%'],
+          opacity: [0.5, 0.1],
+          transition: {
+            duration: 10 + speed,
+            easing: 'linear',
+          },
+        }}
+      />
+    </motion.div>
+  );
+};
 
+// --- Magic UI: Shimmer Button ---
+const ShimmerButton = ({
+  className,
+  children,
+  href = '#',
+  onClick,
+  disabled,
+  ...props
+}: {
+  className?: string;
+  children: React.ReactNode;
+  href?: string;
+  onClick?: () => void;
+  disabled?: boolean;
+}) => {
+  const reducedMotion = useReducedMotion();
+
+  return (
+    <motion.a
+      href={href}
+      whileHover={{ scale: 1.05, boxShadow: 'var(--shadow-elevated), 0 0 60px -15px var(--color-primary-glow)' }}
+      whileTap={{ scale: 0.95, transition: { duration: 0.08 } }}
+      className={cn(
+        'relative inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[var(--radius-button)] text-sm font-medium transition-all duration-[var(--transition-fast)] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 active:scale-[0.98] hover-lift press-scale bg-primary text-primary-foreground hover:bg-primary-hover shadow-[var(--shadow-card)] hover-glow-primary',
+        reducedMotion ? 'transition-none' : ''
+      )}
+      // @ts-ignore
+      disabled={disabled || reducedMotion}
+      aria-disabled={disabled || reducedMotion}
+      onClick={onClick}
+      {...props}
+    >
+      <span className="relative z-10">
+        {children}
+      </span>
+      <div
+        className="absolute inset-0 pointer-events-none overflow-hidden opacity-70 rounded-[var(--radius-button)]"
+        style={{
+          background:
+            'linear-gradient(135deg, rgba(255,255,255,0.1) 0%, transparent 50%, rgba(255,255,255,0.1) 100%)',
+          animation: reducedMotion ? 'none' : 'shimmer 3s ease-in-out infinite',
+        }}
+      />
+    </motion.a>
+  );
+};
+
+// --- Magic UI: Infinite Marquee - FIXED NAME ---
+const InfiniteMarquee = ({
+  items,
+  className,
+  style,
+}: {
+  items: React.ReactNode[];
+  className?: string;
+  style?: React.CSSProperties;
+}) => {
+  const reducedMotion = useReducedMotion();
+
+  return (
+    <motion.div
+      className={cn(
+        'overflow-hidden bg-gradient-to-r from-background/10 to-transparent w-full',
+        className,
+      )}
+      style={{
+        ...style,
+        ...(reducedMotion ? { animation: 'none' } : {
+          overflow: 'hidden',
+        }),
+      }}
+    >
+      <motion.div
+        className="flex flex-nowrap gap-8 px-8"
+        style={{ animationTimingFunction: 'linear' }}
+        animate={reducedMotion ? undefined : {
+          x: reducedMotion ? 0 : ['100%', '-100%'],
+        }}
+        transition={reducedMotion ? undefined : {
+          duration: reducedMotion ? 0 : 20,
+          repeat: Infinity,
+          ease: 'linear',
+        } as any}
+      >
+        {items.map((item, index) => (
+          <motion.div
+            key={index}
+            className="flex items-center gap-4 min-w-[200px] px-4"
+            whileHover={{ scale: 1.02 }}
+            transition={{ duration: 0.2 }}
+          >
+            {item}
+          </motion.div>
+        ))}
+      </motion.div>
+    </motion.div>
+  );
+};
+
+// --- Hero Component ---
 const buttonPrimary = 'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[var(--radius-button)] text-sm font-medium transition-all duration-[var(--transition-fast)] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 active:scale-[0.98] hover-lift press-scale bg-primary text-primary-foreground hover:bg-primary-hover shadow-[var(--shadow-card)] hover-glow-primary';
 const buttonPrimaryLg = 'h-14 px-8 py-3 text-base gap-2.5';
 const buttonOutline = 'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[var(--radius-button)] text-sm font-medium transition-all duration-[var(--transition-fast)] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 active:scale-[0.98] hover-lift press-scale border-2 border-border bg-transparent hover:bg-muted hover:text-foreground hover:border-primary/50';
@@ -23,7 +162,7 @@ interface HeroSlide {
   subheadline: string;
   primaryCTA: { label: string; href: string };
   secondaryCTA?: { label: string; href: string };
-  badges?: { label: string }[];
+  badges: { label: string }[];
 }
 
 const heroSlides: HeroSlide[] = [
@@ -107,6 +246,10 @@ export function Hero() {
 
   return (
     <section aria-labelledby="hero-headline" className="relative min-h-screen overflow-hidden bg-background gradient-mesh">
+      <Meteor speed={8} size={1.2} />
+      <Meteor speed={5} size={0.8} />
+      <Meteor speed={3} size={1.5} />
+
       <div className="absolute inset-0 bg-gradient-mesh-hero pointer-events-none" aria-hidden="true" />
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_60%_40%_at_80%_20%,var(--color-primary-glow)_0%,transparent_60%),radial-gradient(ellipse_50%_30%_at_10%_80%,var(--color-secondary-glow)_0%,transparent_60%)] pointer-events-none" aria-hidden="true" />
       <div className="absolute inset-0 grid-pattern-fine pointer-events-none" aria-hidden="true" />
@@ -116,10 +259,7 @@ export function Hero() {
         <div className="mx-auto max-w-[var(--container-full)] px-[var(--container-padding)]">
           <div className="relative grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-16 items-center min-h-screen">
 
-            {/* LEFT COLUMN */}
             <div className="relative z-10 lg:pl-4 flex flex-col">
-
-              {/* ── ZONE 1: Headline + CTA ────────────────────────── */}
               <StaggerContainer staggerDelay={0.08} premium>
                 <StaggerItem>
                   <Animated variant="fadeInUpFast">
@@ -167,11 +307,9 @@ export function Hero() {
                     animate: { opacity: 1, y: 0, transition: { duration: 0.7, ease: [0.25, 0.46, 0.45, 0.94], delay: 0.3 } },
                   }}>
                     <div className="mt-10 flex flex-col sm:flex-row gap-4">
-                      <MotionLink
+                      <ShimmerButton
                         href={slide.primaryCTA.href}
                         className={cn(buttonPrimary, buttonPrimaryLg)}
-                        whileHover={{ scale: 1.02, boxShadow: 'var(--shadow-elevated), 0 0 40px -10px var(--color-primary-glow)' }}
-                        whileTap={{ scale: 0.98 }}
                       >
                         {slide.primaryCTA.label}
                         <motion.span
@@ -183,23 +321,22 @@ export function Hero() {
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M13 7l5 5m0 0l-5 5m5-5H6" />
                           </svg>
                         </motion.span>
-                      </MotionLink>
+                      </ShimmerButton>
                       {slide.secondaryCTA && (
-                        <MotionLink
+                        <motion.a
                           href={slide.secondaryCTA.href}
                           className={cn(buttonOutline, buttonOutlineLg)}
                           whileHover={{ scale: 1.02, borderColor: 'var(--color-primary)', color: 'var(--color-primary)' }}
                           whileTap={{ scale: 0.98 }}
                         >
                           {slide.secondaryCTA.label}
-                        </MotionLink>
+                        </motion.a>
                       )}
                     </div>
                   </Animated>
                 </StaggerItem>
               </StaggerContainer>
 
-              {/* ── ZONE 2: Trust Badges ──────────────────────────── */}
               <div className="mt-14 pt-8 border-t border-border/40">
                 <div className="flex items-center gap-3 mb-5">
                   <span className="text-xs font-medium text-muted-foreground/60 uppercase tracking-widest">Trusted By</span>
@@ -225,7 +362,6 @@ export function Hero() {
                 )}
               </div>
 
-              {/* ── Scroll indicator ───────────────────────────────── */}
               <div className="mt-10">
                 <motion.div
                   className="flex flex-col items-center gap-2 text-muted-foreground/50"
@@ -240,7 +376,6 @@ export function Hero() {
               </div>
             </div>
 
-            {/* RIGHT COLUMN: Image + floating card */}
             <div ref={imageColumnRef} className="relative min-w-0 lg:pr-4">
               <Reveal variant="section" amount={0.2}>
                 <motion.div
@@ -330,31 +465,39 @@ export function Hero() {
                 </motion.div>
               </Reveal>
 
-              <div className="absolute top-4 right-4 sm:top-auto sm:right-auto sm:bottom-8 sm:left-1/2 sm:-translate-x-1/2 flex items-center gap-4 z-20" role="navigation" aria-label="Hero slide navigation">
-                {heroSlides.map((_, i) => (
-                  <motion.button
-                    key={i}
-                    onClick={() => { setCurrentSlide(i); setIsPlaying(false); if (resumeTimer.current) clearTimeout(resumeTimer.current); resumeTimer.current = setTimeout(() => setIsPlaying(true), 10000); }}
-                    className={cn(
-                      'w-2.5 h-2.5 rounded-full transition-all duration-300 focus-ring',
-                      i === currentSlide
-                        ? 'bg-primary w-8 scale-110'
-                        : 'bg-muted-foreground/30 hover:bg-muted-foreground/60'
-                    )}
-                    aria-label={`Go to slide ${i + 1}`}
-                    aria-current={i === currentSlide ? 'true' : undefined}
-                    whileHover={{ scale: 1.2 }}
-                    whileTap={{ scale: 0.9 }}
-                  />
-                ))}
-              </div>
+              <InfiniteMarquee
+                items={[
+                  <div key="1" className="flex items-center gap-2 text-sm text-primary/60">
+                    <svg className="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7l5 5m0 0l-5 5m5-5H6" />
+                    </svg>
+                    AURA Member
+                  </div>,
+                  <div key="2" className="flex items-center gap-2 text-sm text-primary/60">
+                    <svg className="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7l5 5m0 0l-5 5m5-5H6" />
+                    </svg>
+                    30K+ Members
+                  </div>,
+                  <div key="3" className="flex items-center gap-2 text-sm text-primary/60">
+                    <svg className="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7l5 5m0 0l-5 5m5-5H6" />
+                    </svg>
+                    50+ Trainers
+                  </div>,
+                  <div key="4" className="flex items-center gap-2 text-sm text-primary/60">
+                    <svg className="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7l5 5m0 0l-5 5m5-5H6" />
+                    </svg>
+                    Open 24/7
+                  </div>,
+                ]}
+              />
             </div>
           </div>
         </div>
 
-        {/* ── ZONE 3: Stats ────────────────────────────────────── */}
         <div className="relative z-10 mt-12 px-[var(--container-padding)] pb-8 lg:mt-0">
-          {/* Gradient separator above stats */}
           <div className="mx-auto max-w-[var(--container-max)] mb-10" aria-hidden="true">
             <div className="h-px bg-gradient-to-r from-transparent via-primary/25 to-transparent" />
             <div className="flex justify-center mt-3">

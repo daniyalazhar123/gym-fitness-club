@@ -77,14 +77,40 @@ export function ClassesPageClient() {
     };
   }, []);
 
-  const handleBookingSubmit = (e: React.FormEvent) => {
+  const [bookingError, setBookingError] = React.useState<string | null>(null);
+
+  const handleBookingSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!booking) return;
-    setBooking(prev => prev ? { ...prev, step: 'success' } : null);
-    if (autoCloseTimer.current) clearTimeout(autoCloseTimer.current);
-    autoCloseTimer.current = setTimeout(() => {
-      setBooking(null);
-    }, 3000);
+    setBookingError(null);
+
+    try {
+      const res = await fetch('/api/bookings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          classId: booking.classId,
+          name: booking.name,
+          email: booking.email,
+          phone: booking.phone,
+        }),
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        setBookingError(data.error || 'Failed to book class. Please try again.');
+        return;
+      }
+
+      setBooking(prev => prev ? { ...prev, step: 'success' } : null);
+      if (autoCloseTimer.current) clearTimeout(autoCloseTimer.current);
+      autoCloseTimer.current = setTimeout(() => {
+        setBooking(null);
+      }, 5000);
+    } catch {
+      setBookingError('Network error. Please check your connection and try again.');
+    }
   };
 
   const renderClassCard = (cls: typeof filteredClasses[0], index: number) => (
@@ -560,6 +586,11 @@ export function ClassesPageClient() {
                           placeholder="+1 (555) 000-0000"
                         />
                       </div>
+                      {bookingError && (
+                        <p className="text-sm text-destructive" role="alert">
+                          {bookingError}
+                        </p>
+                      )}
                     </div>
                     <div className="flex gap-3 pt-2">
                       <Button variant="outline" className="flex-1" type="button" onClick={() => setBooking(prev => prev ? { ...prev, step: 'confirm' } : null)}>

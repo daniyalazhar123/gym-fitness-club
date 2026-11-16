@@ -1,18 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { insertLead, logAuditEvent } from '@/lib/db';
 import { checkRateLimit } from '@/lib/rate-limit';
-
-function getClientIp(request: NextRequest): string {
-  return (
-    request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-    request.headers.get('x-real-ip') ||
-    'unknown'
-  );
-}
+import { getClientIp } from '@/lib/request-ip';
 
 export async function POST(request: NextRequest) {
   const ip = getClientIp(request);
-  const result = checkRateLimit(ip, 'contact', 5, 60_000);
+  const result = await checkRateLimit(ip, 'contact', 5, 60_000);
   if (!result.allowed) {
     return NextResponse.json(
       { error: 'Too many requests. Please try again later.' },
@@ -58,7 +51,7 @@ export async function POST(request: NextRequest) {
       resource: 'contact_form',
       result: 'success',
       ip_address: ip,
-      metadata: { name: String(name).trim(), email: String(email).trim() },
+      metadata: { source: 'contact_form' },
     });
 
     return NextResponse.json({
@@ -66,6 +59,7 @@ export async function POST(request: NextRequest) {
       message: 'Thank you! We will get back to you within 24 hours.',
     });
   } catch {
+    console.error('Contact form submission failed');
     return NextResponse.json({ error: 'Failed to submit form' }, { status: 500 });
   }
 }

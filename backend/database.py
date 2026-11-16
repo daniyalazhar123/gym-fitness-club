@@ -47,6 +47,33 @@ async def init_db():
             CREATE INDEX IF NOT EXISTS idx_documents_tenant_slug
             ON documents (tenant_slug)
         """)
+
+        # ─── Memberships table (Stripe-backed) ───
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS memberships (
+                id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                user_id TEXT UNIQUE,
+                email TEXT,
+                stripe_customer_id TEXT,
+                stripe_subscription_id TEXT,
+                plan TEXT NOT NULL CHECK (plan IN ('essential', 'performance', 'elite')),
+                status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive', 'expired', 'cancelled', 'past_due', 'unpaid')),
+                billing_cycle TEXT NOT NULL DEFAULT 'monthly' CHECK (billing_cycle IN ('monthly', 'annual')),
+                current_period_end TIMESTAMPTZ,
+                price_cents INTEGER NOT NULL,
+                start_date DATE NOT NULL,
+                end_date DATE,
+                next_billing_date DATE,
+                payment_method TEXT,
+                payment_last_four TEXT,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        await conn.execute("CREATE INDEX IF NOT EXISTS memberships_user_id_idx ON memberships (user_id)")
+        await conn.execute("CREATE INDEX IF NOT EXISTS memberships_email_idx ON memberships (email)")
+        await conn.execute("CREATE INDEX IF NOT EXISTS memberships_status_idx ON memberships (status)")
+        await conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS memberships_stripe_sub_id_idx ON memberships (stripe_subscription_id)")
         logger.info("Database tables and indexes created/verified")
 
 
@@ -59,6 +86,8 @@ async def insert_document(
     """Insert a document with mandatory tenant scoping."""
     import json
     pool = await get_pool()
+    # SECURITY: Ensure embedding is a plain list (cohere returns numpy arrays)
+    emb_list: list[float] = list(embedding)
     async with pool.acquire() as conn:
         # SECURITY: Parameterized query — no string interpolation
         await conn.execute(
@@ -66,7 +95,7 @@ async def insert_document(
             "VALUES ($1, $2::jsonb, $3, $4)",
             content[:5000],  # Cap content length
             json.dumps(metadata),
-            str(embedding),
+            emb_list,       # pass as list, not str()
             tenant_slug[:100],  # Cap tenant slug
         )
 
@@ -89,6 +118,9 @@ async def search_documents(
         logger.warning("search_documents called without tenant_slug — returning empty")
         return []
 
+    # SECURITY: Ensure embedding is a plain list (cohere returns numpy arrays)
+    emb_list: list[float] = list(embedding)
+
     async with pool.acquire() as conn:
         # SECURITY: Parameterized query with strict tenant filter
         rows = await conn.fetch(
@@ -99,7 +131,7 @@ async def search_documents(
             ORDER BY embedding <=> $1::vector
             LIMIT $3
             """,
-            str(embedding),
+            emb_list,
             tenant_slug,
             min(top_k, 20),  # Cap top_k to prevent abuse
         )
