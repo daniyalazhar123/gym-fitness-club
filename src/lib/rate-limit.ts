@@ -19,8 +19,8 @@ let cleanupCounter = 0;
 export async function checkRateLimit(
   identity: string,
   route: string,
-  limit: number = 30,
-  windowMs: number = 60_000,
+  limit = 30,
+  windowMs = 60_000,
 ): Promise<RateLimitResult> {
   const safeIdentity = identity.slice(0, 200) || 'unknown';
   const safeRoute = route.slice(0, 100) || 'default';
@@ -50,7 +50,7 @@ export async function checkRateLimit(
             window_start + make_interval(secs => ${windowSeconds}) - NOW()
           )) * 1000
         )::int AS reset_ms
-    `) as unknown as Array<{ count: number; reset_ms: number }>;
+    `) as unknown as { count: number; reset_ms: number }[];
 
     const row = rows[0];
     const count = Number(row?.count ?? limit + 1);

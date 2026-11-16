@@ -1,70 +1,84 @@
 'use client';
 
 import * as React from 'react';
-import Link from 'next/link';
 import { StaggerContainer, StaggerItem, Reveal, Animated } from '@/components/ui/animated';
 import { Image } from '@/components/ui/image';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { motion, useScroll, useTransform, useSpring } from 'framer-motion';
+import { config } from '@/config/demo-data';
+import type { HeroSlide } from '@/config/types';
 
-// --- Magic UI: Meteor Background Effect ---
-const Meteor = ({ speed = 6, size = 1 }) => {
+// --- Decorative meteor background -------------------------------------------
+// Position/delay are derived deterministically from `index` so server and
+// client renders match (no hydration mismatch from Math.random()).
+const Meteor = ({ index, speed = 6, size = 1 }: { index: number; speed?: number; size?: number }) => {
   const reducedMotion = useReducedMotion();
+  const left = `${(index * 37 + 13) % 100}%`;
+  const delay = index * 6;
+
   return (
     <motion.div
       className="fixed inset-0 pointer-events-none overflow-hidden"
-      animate={reducedMotion ? undefined : {
-        x: [-200, 200],
-        rotation: [0, 360],
-        opacity: [0.3, 0.7],
-        transition: {
-          duration: 20 + speed,
-          easing: 'linear',
-          repeat: Infinity,
-        },
-      }}
-      style={{ animationDelay: `${Math.random() * 20}s` }}
+      animate={
+        reducedMotion
+          ? undefined
+          : {
+              x: [-200, 200],
+              rotate: [0, 360],
+              opacity: [0.3, 0.7],
+              transition: {
+                duration: 20 + speed,
+                ease: 'linear',
+                repeat: Infinity,
+              },
+            }
+      }
+      style={{ animationDelay: `${delay}s` }}
     >
       <motion.div
         className="absolute rounded-full bg-white"
         style={{
           bottom: '-10%',
-          left: `${Math.random() * 100}%`,
+          left,
           width: `${size * 20}px`,
           height: `${size * 20}px`,
           opacity: reducedMotion ? 0 : 0.03,
           filter: `blur(${size * 4}px)`,
         }}
-        animate={reducedMotion ? undefined : {
-          translateY: ['-10%', '110%'],
-          opacity: [0.5, 0.1],
-          transition: {
-            duration: 10 + speed,
-            easing: 'linear',
-          },
-        }}
+        animate={
+          reducedMotion
+            ? undefined
+            : {
+                translateY: ['-10%', '110%'],
+                opacity: [0.5, 0.1],
+                transition: {
+                  duration: 10 + speed,
+                  ease: 'linear',
+                },
+              }
+        }
       />
     </motion.div>
   );
 };
 
-// --- Magic UI: Shimmer Button ---
+// --- Shimmer CTA button ------------------------------------------------------
+// Typed without @ts-ignore: anchors do not support the `disabled` attribute,
+// so only aria-disabled is surfaced for assistive tech.
 const ShimmerButton = ({
   className,
   children,
   href = '#',
   onClick,
-  disabled,
   ...props
 }: {
   className?: string;
   children: React.ReactNode;
   href?: string;
   onClick?: () => void;
-  disabled?: boolean;
-}) => {
+} & Omit<React.ComponentProps<typeof motion.a>, 'className' | 'children' | 'href' | 'onClick'>) => {
   const reducedMotion = useReducedMotion();
 
   return (
@@ -73,18 +87,14 @@ const ShimmerButton = ({
       whileHover={{ scale: 1.05, boxShadow: 'var(--shadow-elevated), 0 0 60px -15px var(--color-primary-glow)' }}
       whileTap={{ scale: 0.95, transition: { duration: 0.08 } }}
       className={cn(
-        'relative inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[var(--radius-button)] text-sm font-medium transition-all duration-[var(--transition-fast)] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 active:scale-[0.98] hover-lift press-scale bg-primary text-primary-foreground hover:bg-primary-hover shadow-[var(--shadow-card)] hover-glow-primary',
-        reducedMotion ? 'transition-none' : ''
+        'relative inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[var(--radius-button)] text-sm font-medium transition-all duration-[var(--transition-fast)] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background active:scale-[0.98] hover-lift press-scale bg-primary text-primary-foreground hover:bg-primary-hover shadow-[var(--shadow-card)] hover-glow-primary',
+        reducedMotion ? 'transition-none' : '',
+        className
       )}
-      // @ts-ignore
-      disabled={disabled || reducedMotion}
-      aria-disabled={disabled || reducedMotion}
       onClick={onClick}
       {...props}
     >
-      <span className="relative z-10">
-        {children}
-      </span>
+      <span className="relative z-10">{children}</span>
       <div
         className="absolute inset-0 pointer-events-none overflow-hidden opacity-70 rounded-[var(--radius-button)]"
         style={{
@@ -97,7 +107,7 @@ const ShimmerButton = ({
   );
 };
 
-// --- Magic UI: Infinite Marquee - FIXED NAME ---
+// --- Marquee -----------------------------------------------------------------
 const InfiniteMarquee = ({
   items,
   className,
@@ -111,28 +121,16 @@ const InfiniteMarquee = ({
 
   return (
     <motion.div
-      className={cn(
-        'overflow-hidden bg-gradient-to-r from-background/10 to-transparent w-full',
-        className,
-      )}
-      style={{
-        ...style,
-        ...(reducedMotion ? { animation: 'none' } : {
-          overflow: 'hidden',
-        }),
-      }}
+      className={cn('overflow-hidden bg-gradient-to-r from-background/10 to-transparent w-full', className)}
+      style={style}
     >
       <motion.div
         className="flex flex-nowrap gap-8 px-8"
         style={{ animationTimingFunction: 'linear' }}
-        animate={reducedMotion ? undefined : {
-          x: reducedMotion ? 0 : ['100%', '-100%'],
-        }}
-        transition={reducedMotion ? undefined : {
-          duration: reducedMotion ? 0 : 20,
-          repeat: Infinity,
-          ease: 'linear',
-        } as any}
+        animate={reducedMotion ? undefined : { x: ['100%', '-100%'] }}
+        transition={
+          reducedMotion ? undefined : { duration: 20, repeat: Infinity, ease: 'linear' }
+        }
       >
         {items.map((item, index) => (
           <motion.div
@@ -149,74 +147,34 @@ const InfiniteMarquee = ({
   );
 };
 
-// --- Hero Component ---
-const buttonPrimary = 'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[var(--radius-button)] text-sm font-medium transition-all duration-[var(--transition-fast)] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 active:scale-[0.98] hover-lift press-scale bg-primary text-primary-foreground hover:bg-primary-hover shadow-[var(--shadow-card)] hover-glow-primary';
+// --- Hero Component -----------------------------------------------------------
+const buttonPrimary = 'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[var(--radius-button)] text-sm font-medium transition-all duration-[var(--transition-fast)] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background active:scale-[0.98] hover-lift press-scale bg-primary text-primary-foreground hover:bg-primary-hover shadow-[var(--shadow-card)] hover-glow-primary';
 const buttonPrimaryLg = 'h-14 px-8 py-3 text-base gap-2.5';
-const buttonOutline = 'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[var(--radius-button)] text-sm font-medium transition-all duration-[var(--transition-fast)] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 active:scale-[0.98] hover-lift press-scale border-2 border-border bg-transparent hover:bg-muted hover:text-foreground hover:border-primary/50';
+const buttonOutline = 'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[var(--radius-button)] text-sm font-medium transition-all duration-[var(--transition-fast)] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background active:scale-[0.98] hover-lift press-scale border-2 border-border bg-transparent hover:bg-muted hover:text-foreground hover:border-primary/50';
 const buttonOutlineLg = 'h-14 px-8 py-3 text-base gap-2.5';
 
-interface HeroSlide {
-  src: string;
-  alt: string;
-  headline: string;
-  subheadline: string;
-  primaryCTA: { label: string; href: string };
-  secondaryCTA?: { label: string; href: string };
-  badges: { label: string }[];
+function buildSlides(): HeroSlide[] {
+  const hero = config.hero;
+  if (hero.slides && hero.slides.length > 0) return hero.slides;
+  // Fallback: derive a single slide from the base hero config.
+  return [
+    {
+      src: hero.media.src,
+      alt: hero.media.alt,
+      headline: hero.headline,
+      subheadline: hero.subheadline,
+      primaryCTA: hero.primaryCTA,
+      secondaryCTA: hero.secondaryCTA,
+      badges: hero.badges ?? [],
+    },
+  ];
 }
 
-const heroSlides: HeroSlide[] = [
-  {
-    src: 'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?q=80&w=1920',
-    alt: 'Athlete performing Olympic lift in premium gym facility',
-    headline: 'Train with Purpose.\nAchieve Beyond Limits.',
-    subheadline: 'World-class coaching, science-backed programming, and a community that pushes you forward. This is fitness elevated.',
-    primaryCTA: { label: 'Start Your Journey', href: '/join' },
-    secondaryCTA: { label: 'Explore Programs', href: '/programs' },
-    badges: [
-      { label: '50+ Expert Trainers' },
-      { label: '200+ Weekly Classes' },
-      { label: 'Open 5AM–11PM' },
-    ],
-  },
-  {
-    src: 'https://images.unsplash.com/photo-1581009146145-b5ef050c2e1e?q=80&w=1920',
-    alt: 'Strength training area with Olympic platforms',
-    headline: 'Build Raw Strength.\nMaster the Fundamentals.',
-    subheadline: 'Olympic platforms, calibrated plates, and expert coaching. The strongest version of you starts here.',
-    primaryCTA: { label: 'Join Strength Hall', href: '/programs?category=strength' },
-    secondaryCTA: { label: 'View Facilities', href: '/facilities' },
-    badges: [
-      { label: '12 Olympic Platforms' },
-      { label: 'Eleiko Equipment' },
-      { label: 'Competition Grade' },
-    ],
-  },
-  {
-    src: 'https://images.unsplash.com/photo-1571902943202-507ec2618e8f?q=80&w=1920',
-    alt: 'Recovery suite with sauna and cold plunge',
-    headline: 'Recover Like a Pro.\nAdapt Faster.',
-    subheadline: 'Infrared sauna, cold plunge, Normatec compression, and massage therapy. Recovery is where growth happens.',
-    primaryCTA: { label: 'Experience Recovery', href: '/facilities#recovery' },
-    secondaryCTA: { label: 'Elite Membership', href: '/membership' },
-    badges: [
-      { label: 'Infrared Sauna' },
-      { label: 'Cold Plunge 39°F' },
-      { label: 'Normatec Boots' },
-    ],
-  },
-];
-
-const stats = [
-  { value: '50+', label: 'Expert Trainers' },
-  { value: '200+', label: 'Weekly Classes' },
-  { value: '30K+', label: 'Sq Ft Facility' },
-  { value: '10K+', label: 'Active Members' },
-];
-
 export function Hero() {
+  const hero = config.hero;
+  const slides = buildSlides();
+  const stats = hero.stats ?? [];
   const [currentSlide, setCurrentSlide] = React.useState(0);
-  const [isPlaying, setIsPlaying] = React.useState(true);
   const resumeTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const imageColumnRef = React.useRef<HTMLDivElement>(null);
   const reducedMotion = useReducedMotion();
@@ -229,12 +187,12 @@ export function Hero() {
   const parallaxY = useSpring(rawParallaxY, { stiffness: 60, damping: 20, mass: 0.6 });
 
   React.useEffect(() => {
-    if (!isPlaying || reducedMotion) return;
+    if (reducedMotion) return;
     const interval = setInterval(() => {
-      setCurrentSlide((prev) => (prev + 1) % heroSlides.length);
+      setCurrentSlide((prev) => (prev + 1) % slides.length);
     }, 6000);
     return () => clearInterval(interval);
-  }, [isPlaying, reducedMotion]);
+  }, [reducedMotion, slides.length]);
 
   React.useEffect(() => {
     return () => {
@@ -242,13 +200,13 @@ export function Hero() {
     };
   }, []);
 
-  const slide = heroSlides[currentSlide];
+  const slide = slides[currentSlide] ?? slides[0];
 
   return (
     <section aria-labelledby="hero-headline" className="relative min-h-screen overflow-hidden bg-background gradient-mesh">
-      <Meteor speed={8} size={1.2} />
-      <Meteor speed={5} size={0.8} />
-      <Meteor speed={3} size={1.5} />
+      <Meteor index={0} speed={8} size={1.2} />
+      <Meteor index={1} speed={5} size={0.8} />
+      <Meteor index={2} speed={3} size={1.5} />
 
       <div className="absolute inset-0 bg-gradient-mesh-hero pointer-events-none" aria-hidden="true" />
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_60%_40%_at_80%_20%,var(--color-primary-glow)_0%,transparent_60%),radial-gradient(ellipse_50%_30%_at_10%_80%,var(--color-secondary-glow)_0%,transparent_60%)] pointer-events-none" aria-hidden="true" />
@@ -268,7 +226,7 @@ export function Hero() {
                         <span className="absolute -inset-0.5 bg-primary/20 blur-md opacity-50" aria-hidden="true" />
                         <span className="relative text-xs font-medium text-primary uppercase tracking-widest">Elite Performance Center</span>
                       </span>
-                      <span className="text-xs text-muted-foreground font-medium">AURA FITNESS</span>
+                      <span className="text-xs text-muted-foreground font-medium">{config.brand.name}</span>
                     </div>
                   </Animated>
                 </StaggerItem>
@@ -383,7 +341,7 @@ export function Hero() {
                   style={reducedMotion ? undefined : { y: parallaxY }}
                 >
                   <div className="absolute inset-0 z-0">
-                    {heroSlides.map((s, i) => (
+                    {slides.map((s, i) => (
                       <motion.div
                         key={i}
                         className="absolute inset-0 transition-opacity duration-1000"
@@ -467,31 +425,18 @@ export function Hero() {
 
               <InfiniteMarquee
                 items={[
-                  <div key="1" className="flex items-center gap-2 text-sm text-primary/60">
+                  'AURA Member',
+                  'Strength · Conditioning · Mobility',
+                  'Expert Coaches',
+                  'Open 5AM–11PM',
+                ].map((label, i) => (
+                  <div key={i} className="flex items-center gap-2 text-sm text-primary/60">
                     <svg className="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7l5 5m0 0l-5 5m5-5H6" />
                     </svg>
-                    AURA Member
-                  </div>,
-                  <div key="2" className="flex items-center gap-2 text-sm text-primary/60">
-                    <svg className="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7l5 5m0 0l-5 5m5-5H6" />
-                    </svg>
-                    30K+ Members
-                  </div>,
-                  <div key="3" className="flex items-center gap-2 text-sm text-primary/60">
-                    <svg className="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7l5 5m0 0l-5 5m5-5H6" />
-                    </svg>
-                    50+ Trainers
-                  </div>,
-                  <div key="4" className="flex items-center gap-2 text-sm text-primary/60">
-                    <svg className="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7l5 5m0 0l-5 5m5-5H6" />
-                    </svg>
-                    Open 24/7
-                  </div>,
-                ]}
+                    {label}
+                  </div>
+                ))}
               />
             </div>
           </div>
@@ -518,7 +463,9 @@ export function Hero() {
                   >
                     <div className="relative inline-flex items-center justify-center">
                       <span className="font-display font-black text-foreground text-3xl md:text-4xl lg:text-5xl leading-none">{stat.value}</span>
-                      <span className="ml-0.5 text-primary/20 font-display font-black text-2xl md:text-3xl lg:text-4xl self-start mt-1" aria-hidden="true">+</span>
+                      {/^\d+$/.test(stat.value) && (
+                        <span className="ml-0.5 text-primary/20 font-display font-black text-2xl md:text-3xl lg:text-4xl self-start mt-1" aria-hidden="true">+</span>
+                      )}
                     </div>
                     <p className="mt-2 text-xs sm:text-sm md:text-base text-muted-foreground font-medium uppercase tracking-wider">{stat.label}</p>
                     {i < stats.length - 1 && (

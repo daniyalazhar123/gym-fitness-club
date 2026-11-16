@@ -212,7 +212,7 @@ export async function getUserRole(userId: string): Promise<UserRole> {
   const db = getSql();
   const rows = (await db`
     SELECT role FROM "user" WHERE id = ${userId} LIMIT 1
-  `) as unknown as Array<{ role?: string }>;
+  `) as unknown as { role?: string }[];
   return rows[0]?.role === 'admin' ? 'admin' : 'member';
 }
 

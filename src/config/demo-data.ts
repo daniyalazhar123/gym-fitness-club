@@ -116,9 +116,58 @@ export const heroConfig: HeroConfig = {
     priority: true,
   },
   badges: [
-    { label: '50+ Expert Trainers' },
-    { label: '200+ Weekly Classes' },
+    { label: 'Personal Coaching' },
+    { label: '24 Weekly Classes' },
     { label: 'Open 5AM–11PM' },
+  ],
+  // Single source of truth for the hero rotator.
+  slides: [
+    {
+      src: 'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?q=80&w=1920',
+      alt: 'Athlete performing Olympic lift in premium gym facility',
+      headline: 'Train with Purpose.\nAchieve Beyond Limits.',
+      subheadline: 'World-class coaching, science-backed programming, and a community that pushes you forward. This is fitness elevated.',
+      primaryCTA: { label: 'Start Your Journey', href: '/join' },
+      secondaryCTA: { label: 'Explore Programs', href: '/programs' },
+      badges: [
+        { label: 'Personal Coaching' },
+        { label: '24 Weekly Classes' },
+        { label: 'Open 5AM–11PM' },
+      ],
+    },
+    {
+      src: 'https://images.unsplash.com/photo-1581009146145-b5ef050c2e1e?q=80&w=1920',
+      alt: 'Strength training area with Olympic platforms',
+      headline: 'Build Raw Strength.\nMaster the Fundamentals.',
+      subheadline: 'Olympic platforms, calibrated plates, and expert coaching. The strongest version of you starts here.',
+      primaryCTA: { label: 'Join Strength Hall', href: '/programs?category=strength' },
+      secondaryCTA: { label: 'View Facilities', href: '/facilities' },
+      badges: [
+        { label: 'Olympic Platforms' },
+        { label: 'Calibrated Plates' },
+        { label: 'Competition Grade' },
+      ],
+    },
+    {
+      src: 'https://images.unsplash.com/photo-1571902943202-507ec2618e8f?q=80&w=1920',
+      alt: 'Recovery suite with sauna and cold plunge',
+      headline: 'Recover Like a Pro.\nAdapt Faster.',
+      subheadline: 'Infrared sauna, cold plunge, compression therapy, and massage. Recovery is where growth happens.',
+      primaryCTA: { label: 'Experience Recovery', href: '/facilities#recovery' },
+      secondaryCTA: { label: 'Elite Membership', href: '/membership' },
+      badges: [
+        { label: 'Infrared Sauna' },
+        { label: 'Cold Plunge' },
+        { label: 'Compression Therapy' },
+      ],
+    },
+  ],
+  // Honest, verifiable metrics — derived from the data defined in this file.
+  stats: [
+    { value: '24', label: 'Weekly Classes' },
+    { value: '7', label: 'Training Zones' },
+    { value: '4', label: 'Expert Coaches' },
+    { value: '5AM–11PM', label: 'Weekday Hours' },
   ],
 };
 

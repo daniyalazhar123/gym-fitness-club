@@ -21,13 +21,11 @@ export function VoiceAgent() {
   }, []);
 
   /**
-   * SECURITY: API key is NEVER exposed to the client.
-   * The client only needs the @vapi-ai/web SDK and the assistantId.
-   * The server-side /api/vapi/session route handles authentication.
-   *
-   * NOTE: Vapi's Web SDK uses a PUBLIC key (not the secret key) for client connections.
-   * The NEXT_PUBLIC_VAPI_PUBLIC_KEY should be a separate, limited-scope key
-   * that only allows initiating calls — never the full secret key.
+   * SECURITY: The Vapi secret key is NEVER exposed to the client.
+   * The browser SDK connects with the PUBLIC key (NEXT_PUBLIC_VAPI_PUBLIC_KEY),
+   * which is explicitly safe to expose and limited in scope.
+   * A server-side rate-limited gate exists at /api/vapi/session for a future
+   * session-token flow, but the Web SDK does not require it today.
    */
   const loadVapi = React.useCallback(async () => {
     if (vapiRef.current) return vapiRef.current;

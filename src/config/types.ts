@@ -106,11 +106,30 @@ export interface HeroConfig {
     priority?: boolean;
   };
   badges?: HeroBadge[];
+  /** Carousel slides — single source of truth for the hero rotator. */
+  slides?: HeroSlide[];
+  /** Trust metrics rendered under the hero. Values must be verifiable in this config. */
+  stats?: HeroStat[];
 }
 
 export interface HeroBadge {
   label: string;
   icon?: string;
+}
+
+export interface HeroSlide {
+  src: string;
+  alt: string;
+  headline: string;
+  subheadline: string;
+  primaryCTA: { label: string; href: string };
+  secondaryCTA?: { label: string; href: string };
+  badges: HeroBadge[];
+}
+
+export interface HeroStat {
+  value: string;
+  label: string;
 }
 
 export interface ValueProp {
