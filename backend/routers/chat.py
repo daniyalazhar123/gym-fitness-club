@@ -1,11 +1,11 @@
 import logging
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Depends
 from pydantic import BaseModel, Field
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from agents.exceptions import MaxTurnsExceeded
 from services.rag_agent import run_rag
-from security import sanitize_text_input
+from security import sanitize_text_input, verify_api_key
 
 logger = logging.getLogger(__name__)
 limiter = Limiter(key_func=get_remote_address)
@@ -27,7 +27,7 @@ class AgentResponse(BaseModel):
 
 @router.post("/chat", response_model=AgentResponse)
 @limiter.limit("20/minute")
-async def chat(request: Request, payload: AgentQuery):
+async def chat(request: Request, payload: AgentQuery, _key: str = Depends(verify_api_key)):
     try:
         # SECURITY: Sanitize input
         clean_query = sanitize_text_input(payload.query, max_length=500)

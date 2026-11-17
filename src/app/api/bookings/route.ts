@@ -47,7 +47,7 @@ export async function GET(request: NextRequest) {
   const queryEmail = searchParams.get('email');
 
   try {
-    if (await isAdminUser(session.user.id, session.user.email)) {
+    if (await isAdminUser(session.user.id)) {
       // Admin may scope to another user; defaults to own.
       const bookings = await getBookingsByUser(
         queryUserId || session.user.id,

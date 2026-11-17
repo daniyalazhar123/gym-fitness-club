@@ -232,3 +232,30 @@ def sanitize_metadata(metadata: dict) -> dict:
             sanitized[key] = [str(v)[:200] for v in value[:20] if isinstance(v, (str, int, float))]
         # Drop dicts and other complex types to prevent nesting attacks
     return sanitized
+
+# === Shared API-key authentication dependency ===
+# Single implementation used by every protected FastAPI endpoint (chat + ingest).
+# Constant-time comparison prevents key enumeration via response timing.
+
+from fastapi import Header  # noqa: E402
+from config import get_settings  # noqa: E402
+
+
+async def verify_api_key(x_api_key: str = Header(alias="X-API-Key")) -> str:
+    """Verify the shared server-to-server API key.
+
+    SECURITY:
+    - Fails closed: if API_KEY is not configured the endpoint is unavailable.
+    - Uses hmac.compare_digest to prevent timing attacks.
+    - Never logs or echoes the key value.
+    """
+    settings = get_settings()
+    if not settings.api_key:
+        logger.warning("API_KEY not configured - protected endpoint unavailable")
+        raise HTTPException(status_code=503, detail="API not configured")
+
+    if not x_api_key or not hmac.compare_digest(x_api_key, settings.api_key):
+        logger.warning("Invalid API key attempt")
+        raise HTTPException(status_code=403, detail="Invalid API key")
+
+    return x_api_key

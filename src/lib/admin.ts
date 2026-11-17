@@ -1,32 +1,27 @@
 import { auth } from '@/lib/auth';
 import { NextRequest, NextResponse } from 'next/server';
-import { getUserRole, logAuditEvent, setUserRole } from '@/lib/db';
+import { getUserRole, logAuditEvent } from '@/lib/db';
 import { getClientIp } from '@/lib/request-ip';
 
 // Bootstrap allowlist. The authoritative role is stored in the database.
+// SECURITY: ADMIN_EMAILS is intentionally NOT used to auto-promote users at
+// request time. Anyone could sign up with an allowlisted email and gain admin.
+// Promotion is a deliberate operation: run `npx tsx scripts/bootstrap-admin.ts`
+// once after starting the server (or promote directly in the database).
 const BOOTSTRAP_ADMIN_EMAILS = (process.env.ADMIN_EMAILS || '')
   .split(',')
   .map((email) => email.trim().toLowerCase())
   .filter(Boolean);
 
+/** Detection helper for the bootstrap script. Never used for authorization. */
 export function isBootstrapAdminEmail(email: string | undefined | null): boolean {
   if (!email) return false;
   return BOOTSTRAP_ADMIN_EMAILS.includes(email.toLowerCase());
 }
 
-export async function isAdminUser(
-  userId: string,
-  email?: string | null,
-): Promise<boolean> {
+export async function isAdminUser(userId: string): Promise<boolean> {
   const role = await getUserRole(userId);
-  if (role === 'admin') return true;
-
-  if (isBootstrapAdminEmail(email)) {
-    await setUserRole(userId, 'admin');
-    return true;
-  }
-
-  return false;
+  return role === 'admin';
 }
 
 /**
@@ -42,7 +37,7 @@ export async function requireAdmin(
     return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
   }
 
-  if (!(await isAdminUser(session.user.id, session.user.email))) {
+  if (!(await isAdminUser(session.user.id))) {
     const ip = getClientIp(request);
     await logAuditEvent({
       event: 'ADMIN_ACCESS_DENIED',

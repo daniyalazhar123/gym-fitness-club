@@ -1,6 +1,8 @@
 import { Metadata } from 'next';
 import { redirect } from 'next/navigation';
+import { headers } from 'next/headers';
 import Stripe from 'stripe';
+import { auth } from '@/lib/auth';
 import { Section } from '@/components/ui/section';
 import { Heading } from '@/components/ui/typography/heading';
 import { Text } from '@/components/ui/typography/text';
@@ -12,10 +14,6 @@ export const metadata: Metadata = {
   title: 'Membership Confirmed | AURA FITNESS',
   description: 'Your AURA FITNESS membership has been confirmed.',
 };
-
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
-  apiVersion: '2026-08-26.dahlia',
-});
 
 const PLAN_LABELS: Record<string, string> = {
   essential: 'Essential',
@@ -35,28 +33,51 @@ export default async function JoinSuccessPage({ searchParams }: Props) {
     redirect('/join');
   }
 
-  // Verify the session server-side
-  let session: Stripe.Checkout.Session | null = null;
+  /*
+   * PRIVACY + INTEGRITY:
+   * Checkout session details (customer email, subscription id, plan) are only
+   * shown to the user who created the session. `client_reference_id` is set to
+   * the authenticated user id at checkout time (see /api/checkout). Anyone
+   * guessing or sharing a session_id gets a generic confirmation page.
+   */
+  const authSession = await auth.api.getSession({ headers: await headers() });
+  const viewerId = authSession?.user?.id ?? null;
+
+  let checkout: Stripe.Checkout.Session | null = null;
   let plan = 'essential';
   let billingCycle = 'monthly';
 
-  try {
-    session = await stripe.checkout.sessions.retrieve(sessionId, {
-      expand: ['subscription', 'customer'],
-    });
+  if (viewerId) {
+    try {
+      // Instantiate Stripe lazily so a missing key never crashes the module
+      // load; an unconfigured Stripe still renders the generic page.
+      const secretKey = process.env.STRIPE_SECRET_KEY;
+      if (secretKey) {
+        const stripe = new Stripe(secretKey, {
+          apiVersion: '2026-08-26.dahlia',
+        });
+        checkout = await stripe.checkout.sessions.retrieve(sessionId, {
+          expand: ['subscription', 'customer'],
+        });
 
-    if (session.metadata?.plan) {
-      plan = session.metadata.plan;
+        if (checkout.metadata?.plan) {
+          plan = checkout.metadata.plan;
+        }
+        if (checkout.metadata?.billing_cycle) {
+          billingCycle = checkout.metadata.billing_cycle;
+        }
+      }
+    } catch (error) {
+      console.error('[SUCCESS] Failed to verify session:', error);
     }
-    if (session.metadata?.billing_cycle) {
-      billingCycle = session.metadata.billing_cycle;
-    }
-  } catch (error) {
-    console.error('[SUCCESS] Failed to verify session:', error);
   }
 
-  // If session is missing or not paid, show a generic confirmation
-  const isPaid = session?.payment_status === 'paid' || session?.status === 'complete';
+  // Ownership check: the session must have been created by this viewer.
+  const isOwner =
+    !!checkout && !!viewerId && checkout.client_reference_id === viewerId;
+  const isPaid =
+    isOwner &&
+    (checkout?.payment_status === 'paid' || checkout?.status === 'complete');
 
   return (
     <div className="min-h-screen">
@@ -95,18 +116,18 @@ export default async function JoinSuccessPage({ searchParams }: Props) {
                   </Text>
                 </div>
 
-                {session?.subscription && (
+                {isOwner && checkout?.subscription && (
                   <div className="grid grid-cols-2 gap-3 pt-2 border-t border-border">
                     <div>
                       <Text variant="small" muted>Subscription ID</Text>
                       <Text variant="body" className="text-sm font-mono">
-                        {(session.subscription as Stripe.Subscription)?.id?.slice(0, 12)}...
+                        {(checkout.subscription as Stripe.Subscription)?.id?.slice(0, 12)}...
                       </Text>
                     </div>
                     <div>
                       <Text variant="small" muted>Customer Email</Text>
                       <Text variant="body" className="text-sm">
-                        {(session.customer as Stripe.Customer)?.email || session.customer_email || '—'}
+                        {(checkout.customer as Stripe.Customer)?.email || checkout.customer_email || '—'}
                       </Text>
                     </div>
                   </div>

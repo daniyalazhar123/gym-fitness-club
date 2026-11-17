@@ -13,7 +13,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     redirect('/login?redirect=/admin');
   }
 
-  if (!(await isAdminUser(session.user.id, session.user.email))) {
+  if (!(await isAdminUser(session.user.id))) {
     redirect('/dashboard');
   }
 

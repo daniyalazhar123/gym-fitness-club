@@ -2,26 +2,16 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSessionCookie } from 'better-auth/cookies';
 import { randomUUID } from 'crypto';
 
-const isDev = process.env.NODE_ENV !== 'production';
-
-/* ─── Content-Security-Policy (must match next.config.ts) ─── */
-const CSP = [
-  "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''}`,
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' https: data: blob:",
-  "font-src 'self' https://fonts.gstatic.com",
-  ["connect-src 'self'", 'https://api.stripe.com'].join(' '),
-  "media-src 'self' blob:",
-  "frame-ancestors 'none'",
-  "object-src 'none'",
-  "base-uri 'self'",
-  "form-action 'self'",
-].join('; ');
-
 /* ─── Route Protection ─── */
 const protectedPaths = ['/dashboard', '/admin'];
 const authPaths = ['/login', '/signup'];
+
+/*
+ * SECURITY HEADER NOTE:
+ * Content-Security-Policy and all other security headers are defined in ONE
+ * place only: next.config.ts (headers()). This proxy used to duplicate them,
+ * which let the two sources drift apart. Do not add security headers here.
+ */
 
 /* ─── Path sanitization ─── */
 function sanitizePath(pathname: string): string {
@@ -45,8 +35,12 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL(safePath, request.url));
   }
 
-  /* 3. Auth guard */
+  /* 2. Auth guard.
+   * better-auth is configured with advanced.cookiePrefix 'aura_fitness',
+   * so the session cookie is 'aura_fitness.session_token'. The default
+   * name is kept as a fallback for safety. */
   const sessionCookie =
+    request.cookies.get('aura_fitness.session_token')?.value ||
     getSessionCookie(request) ||
     request.cookies.get('better-auth.session_token')?.value;
 
@@ -63,30 +57,10 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL('/dashboard', request.url));
   }
 
-  /* 4. Request correlation ID */
+  /* 3. Request correlation ID (observability only — not a security header) */
   const requestId = request.headers.get('x-request-id') || randomUUID();
-
-  /* 5. Security headers */
   const response = NextResponse.next();
   response.headers.set('X-Request-Id', requestId);
-  response.headers.set('X-Content-Type-Options', 'nosniff');
-  response.headers.set('X-Frame-Options', 'DENY');
-  response.headers.set('X-XSS-Protection', '1; mode=block');
-  response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
-  response.headers.set(
-    'Permissions-Policy',
-    'camera=(), microphone=(), geolocation=(), interest-cohort=()',
-  );
-  response.headers.set('Content-Security-Policy', CSP);
-  // HSTS only in production — would break http://localhost dev servers
-  if (process.env.NODE_ENV === 'production') {
-    response.headers.set(
-      'Strict-Transport-Security',
-      'max-age=63072000; includeSubDomains; preload',
-    );
-  }
-  response.headers.delete('X-Powered-By');
-  response.headers.delete('Server');
 
   return response;
 }
