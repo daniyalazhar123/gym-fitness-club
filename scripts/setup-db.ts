@@ -32,9 +32,16 @@ async function main() {
       name TEXT NOT NULL,
       email TEXT NOT NULL,
       phone TEXT,
+      message TEXT,
       source TEXT NOT NULL DEFAULT 'contact_form',
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
+  `;
+  await sql`
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS message TEXT
+  `;
+  await sql`
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS metadata JSONB
   `;
   console.log('  ✓ leads');
 
@@ -102,6 +109,7 @@ async function main() {
   await sql`CREATE INDEX IF NOT EXISTS bookings_user_id_idx ON bookings (user_id)`;
   await sql`CREATE INDEX IF NOT EXISTS bookings_guest_email_idx ON bookings (guest_email)`;
   await sql`CREATE INDEX IF NOT EXISTS bookings_class_date_idx ON bookings (class_date)`;
+  await sql`CREATE UNIQUE INDEX IF NOT EXISTS bookings_user_class_date_uniq ON bookings (user_id, class_id, class_date) WHERE status = 'confirmed'`;
   console.log('  ✓ bookings');
 
   console.log('\nAll tables created successfully!');

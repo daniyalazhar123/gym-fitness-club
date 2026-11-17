@@ -48,7 +48,7 @@ export async function POST(request: NextRequest) {
       success: true,
       message: 'Your account deletion request has been submitted. Your data will be removed within 30 days.',
     });
-  } catch (error) {
+  } catch {
     await logAuditEvent({
       event: 'ACCOUNT_DELETION_FAILED',
       actor: session.user.id,

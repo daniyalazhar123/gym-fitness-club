@@ -67,7 +67,21 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json();
-    const { firstName, lastName, email, phone, plan, billing } = body;
+    const {
+      firstName,
+      lastName,
+      email,
+      phone,
+      plan,
+      billing,
+      dob,
+      emergencyContact,
+      emergencyPhone,
+      experience,
+      goals,
+      injuries,
+      preferredTimes,
+    } = body;
 
     if (!firstName || typeof firstName !== 'string' || firstName.length > 100) {
       return NextResponse.json({ error: 'Valid first name required' }, { status: 400 });
@@ -93,10 +107,32 @@ export async function POST(request: NextRequest) {
 
     const validatedPlan: Plan = VALID_PLANS.includes(plan) ? plan : 'essential';
 
+    // Collect join-funnel extras that used to be silently discarded.
+    // Each value is a plain, length-bounded string — stored as lead metadata
+    // so staff can follow up on injuries, emergency contacts and goals.
+    const asShortString = (value: unknown, max = 300): string | undefined =>
+      typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : undefined;
+
+    const leadMetadata: Record<string, string> = {};
+    const extras = {
+      dob,
+      emergencyContact,
+      emergencyPhone,
+      experience,
+      goals,
+      injuries,
+      preferredTimes,
+    } as Record<string, unknown>;
+    for (const [key, value] of Object.entries(extras)) {
+      const clean = asShortString(value);
+      if (clean) leadMetadata[key] = clean;
+    }
+
     await insertLead({
       name: `${String(firstName).trim()} ${String(lastName).trim()}`,
       email: String(email).trim().toLowerCase(),
       phone: phone ? String(phone).trim() : undefined,
+      metadata: Object.keys(leadMetadata).length > 0 ? leadMetadata : undefined,
       source: 'membership_form',
     });
 

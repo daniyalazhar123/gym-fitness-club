@@ -43,6 +43,7 @@ export async function POST(request: NextRequest) {
       name: String(name).trim(),
       email: String(email).trim(),
       phone: phone ? String(phone).trim() : undefined,
+      message: message ? String(message).trim() : undefined,
       source: 'contact_form',
     });
 

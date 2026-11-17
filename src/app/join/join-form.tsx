@@ -25,6 +25,7 @@ export default function JoinForm() {
     return initial;
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const steps = config.join.steps;
 
@@ -34,6 +35,15 @@ export default function JoinForm() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError(null);
+
+    // Annual billing is not supported by checkout yet — the toggle is
+    // disabled, but guard against stale/invalid values here too.
+    if (formData.billing === 'annual') {
+      setError('Annual billing is not available yet. Please choose monthly billing.');
+      return;
+    }
+
     if (currentStep === steps.length - 1) {
       setIsSubmitting(true);
       try {
@@ -42,7 +52,7 @@ export default function JoinForm() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             plan: formData.plan,
-            billing: formData.billing || 'monthly',
+            billing: 'monthly',
           }),
         });
         const data = await response.json();
@@ -50,15 +60,56 @@ export default function JoinForm() {
           // Redirect to real Stripe Checkout
           window.location.href = data.url;
         } else {
-          throw new Error(data.error || 'Checkout failed');
+          // Keep the user's input — never wipe the form on failure.
+          setError(data.error || 'Checkout failed. Please try again.');
+          setIsSubmitting(false);
         }
-      } catch (err) {
-        console.error('[Checkout] Error:', err);
+      } catch {
+        setError(
+          'We could not start checkout. Check your connection and try again, or contact the front desk.'
+        );
         setIsSubmitting(false);
-        setCurrentStep(0);
-        setFormData({});
       }
     } else {
+      // Leaving the "Your Information" step: persist what the member typed
+      // (name, email, phone, dob, emergency contact, goals) as a lead so the
+      // data is never silently discarded. A transient lead-capture failure
+      // does not block checkout; validation errors are shown inline.
+      if (steps[currentStep].id === 'personal') {
+        try {
+          const leadResponse = await fetch('/api/membership', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              firstName: formData.firstName,
+              lastName: formData.lastName,
+              email: formData.email,
+              phone: formData.phone,
+              plan: formData.plan,
+              billing: 'monthly',
+              dob: formData.dob,
+              emergencyContact: formData.emergencyContact,
+              emergencyPhone: formData.emergencyPhone,
+              experience: formData.experience,
+              goals: formData.goals,
+              injuries: formData.injuries,
+              preferredTimes: formData.preferredTimes,
+            }),
+          });
+          if (!leadResponse.ok) {
+            const leadData = await leadResponse.json().catch(() => ({}));
+            if (leadResponse.status === 400) {
+              setError(leadData.error || 'Please review your information and try again.');
+              return;
+            }
+            // 429/5xx: do not block checkout progress; the lead can be
+            // re-captured after payment via the webhook data.
+            console.error('[JOIN] Lead capture failed with status', leadResponse.status);
+          }
+        } catch {
+          console.error('[JOIN] Lead capture network error — continuing');
+        }
+      }
       setCurrentStep(prev => prev + 1);
     }
   };
@@ -133,6 +184,27 @@ export default function JoinForm() {
 
       <Section variant="default" padding="lg" aria-labelledby={`step-${steps[currentStep].id}`}>
         <form onSubmit={handleSubmit} className="max-w-2xl mx-auto">
+          {error && (
+            <Reveal variant="up">
+              <div
+                className="mb-6 flex items-start gap-3 rounded-[var(--radius-card)] border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+                role="alert"
+                aria-live="assertive"
+              >
+                <svg className="w-5 h-5 mt-0.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                </svg>
+                <div>
+                  <p>{error}</p>
+                  {error.includes('sign in') && (
+                    <a href="/login?redirect=/join" className="mt-1 inline-block font-semibold underline hover:no-underline">
+                      Sign in or create an account
+                    </a>
+                  )}
+                </div>
+              </div>
+            </Reveal>
+          )}
           <Reveal variant="up">
             <div className="mb-8">
               <Heading id={`step-${steps[currentStep].id}`} level={2} className="mb-2">
@@ -247,6 +319,7 @@ export default function JoinForm() {
             <div className="mb-8 max-w-2xl mx-auto">
               <div className="glass-card metallic-border-subtle rounded-[var(--radius-button)] p-1 flex items-center gap-1">
                 <button
+                  type="button"
                   onClick={() => handleInputChange('billing', 'monthly')}
                   className={cn(
                     'px-6 py-2 rounded-[var(--radius-badge)] text-sm font-medium transition-all duration-200 focus-ring',
@@ -258,18 +331,18 @@ export default function JoinForm() {
                 >
                   Monthly
                 </button>
+                {/* Annual billing is not wired to Stripe yet (no annual price
+                    configured). The toggle stays visible but disabled so the
+                    UI never promises something checkout cannot deliver. */}
                 <button
-                  onClick={() => handleInputChange('billing', 'annual')}
-                  className={cn(
-                    'px-6 py-2 rounded-[var(--radius-badge)] text-sm font-medium transition-all duration-200 focus-ring',
-                    billingCycle === 'annual'
-                      ? 'bg-primary text-primary-foreground shadow-[var(--shadow-sm)]'
-                      : 'text-muted-foreground hover:text-foreground'
-                  )}
-                  aria-pressed={billingCycle === 'annual'}
+                  type="button"
+                  disabled
+                  title="Annual billing is coming soon — monthly billing is available now."
+                  className="px-6 py-2 rounded-[var(--radius-badge)] text-sm font-medium text-muted-foreground/50 cursor-not-allowed"
+                  aria-disabled="true"
                 >
                   Annual
-                  <span className="ml-2 text-accent text-xs font-bold">Save 17%</span>
+                  <span className="ml-2 text-xs font-bold">Coming soon</span>
                 </button>
               </div>
             </div>

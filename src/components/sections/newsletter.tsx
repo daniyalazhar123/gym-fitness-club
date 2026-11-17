@@ -24,8 +24,6 @@ export function NewsletterSection() {
         body: JSON.stringify({ email }),
       });
 
-      const data = await res.json();
-
       if (res.status === 429) {
         setStatus('error');
         return;

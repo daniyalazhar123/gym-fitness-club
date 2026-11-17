@@ -750,7 +750,7 @@ export const joinConfig: JoinConfig = {
         ]},
         { name: 'billing', label: 'Billing Cycle', type: 'select', required: true, options: [
           { value: 'monthly', label: 'Monthly' },
-          { value: 'annual', label: 'Annual (Save 17%)' },
+          { value: 'annual', label: 'Annual (coming soon)' },
         ]},
       ],
     },

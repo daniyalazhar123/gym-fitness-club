@@ -42,6 +42,16 @@ export async function ensureSchema() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `;
+  // The contact form collects a message; persist it (column added for
+  // pre-existing deployments via IF NOT EXISTS).
+  await db`
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS message TEXT
+  `;
+  // Structured extras collected by the join funnel (dob, emergency contact,
+  // goals, injuries) so staff never lose what members typed in.
+  await db`
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS metadata JSONB
+  `;
 
   // Audit log table for security events
   await db`
@@ -144,6 +154,13 @@ export async function ensureSchema() {
   await db`
     CREATE INDEX IF NOT EXISTS bookings_class_date_idx ON bookings (class_date)
   `;
+  // One confirmed booking per user per class per date (partial unique index —
+  // cancels clear status, allowing re-booking).
+  await db`
+    CREATE UNIQUE INDEX IF NOT EXISTS bookings_user_class_date_uniq
+    ON bookings (user_id, class_id, class_date)
+    WHERE status = 'confirmed'
+  `;
 
   // Memberships table
   await db`
@@ -229,6 +246,8 @@ export interface Lead {
   name: string;
   email: string;
   phone?: string;
+  message?: string | null;
+  metadata?: Record<string, unknown> | null;
   source: string;
   created_at: string;
 }
@@ -238,9 +257,16 @@ export async function insertLead(
 ): Promise<Lead> {
   const db = getSql();
   const rows = await db`
-    INSERT INTO leads (name, email, phone, source)
-    VALUES (${lead.name}, ${lead.email}, ${lead.phone ?? null}, ${lead.source})
-    RETURNING id, name, email, phone, source, created_at::text AS created_at
+    INSERT INTO leads (name, email, phone, message, metadata, source)
+    VALUES (
+      ${lead.name},
+      ${lead.email},
+      ${lead.phone ?? null},
+      ${lead.message ?? null},
+      ${lead.metadata ? JSON.stringify(lead.metadata) : null}::jsonb,
+      ${lead.source}
+    )
+    RETURNING id, name, email, phone, message, metadata, source, created_at::text AS created_at
   `;
   return (rows as unknown as Lead[])[0];
 }
@@ -248,7 +274,7 @@ export async function insertLead(
 export async function getLeads(limit = 50): Promise<Lead[]> {
   const db = getSql();
   const rows = await db`
-    SELECT id, name, email, phone, source, created_at::text AS created_at
+    SELECT id, name, email, phone, message, metadata, source, created_at::text AS created_at
     FROM leads
     ORDER BY created_at DESC
     LIMIT ${limit}

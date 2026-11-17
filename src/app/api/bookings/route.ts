@@ -102,18 +102,28 @@ export async function POST(request: NextRequest) {
     if (!name || typeof name !== 'string' || name.length > 200) {
       return NextResponse.json({ error: 'Valid name required' }, { status: 400 });
     }
-    if (!email || typeof email !== 'string' || email.length > 254) {
-      return NextResponse.json({ error: 'Valid email required' }, { status: 400 });
-    }
     if (phone !== undefined && phone !== null && typeof phone !== 'string') {
       return NextResponse.json({ error: 'Invalid phone' }, { status: 400 });
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return NextResponse.json(
-        { error: 'Invalid email address' },
-        { status: 400 }
-      );
+
+    // INTEGRITY: the booking email is ALWAYS the authenticated account email.
+    // A client-supplied email that differs from the session is rejected with a
+    // clear message instead of writing another person's address into the row.
+    if (email !== undefined && email !== null) {
+      if (typeof email !== 'string' || email.length > 254) {
+        return NextResponse.json({ error: 'Valid email required' }, { status: 400 });
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return NextResponse.json({ error: 'Invalid email address' }, { status: 400 });
+      }
+      if (email.trim().toLowerCase() !== session.user.email?.toLowerCase()) {
+        return NextResponse.json(
+          { error: 'Bookings must use your account email address.' },
+          { status: 400 },
+        );
+      }
     }
+    const guestEmail = session.user.email?.toLowerCase() || '';
 
     const scheduleClass = config.schedule.classes.find(c => c.id === classId);
     if (!scheduleClass) {
@@ -127,8 +137,6 @@ export async function POST(request: NextRequest) {
     const diff = (dayOfWeek - today.getDay() + 7) % 7 || 7;
     classDate.setDate(today.getDate() + diff);
     const dateStr = classDate.toISOString().split('T')[0];
-
-    const guestEmail = String(email).trim().toLowerCase();
 
     // FIX 2 (race condition / overbooking):
     // BEGIN -> pg_advisory_xact_lock(class+date) -> capacity count ->
@@ -158,6 +166,23 @@ export async function POST(request: NextRequest) {
         await client.query('ROLLBACK');
         return NextResponse.json(
           { error: 'Class is fully booked. Please try another session.' },
+          { status: 409 }
+        );
+      }
+
+      // Uniqueness: one confirmed booking per user per class per date.
+      // (Enforced in-transaction here AND by the partial unique index
+      // bookings_user_class_date_uniq as defense-in-depth.)
+      const duplicate = await client.query(
+        `SELECT 1 FROM bookings
+         WHERE user_id = $1 AND class_id = $2 AND class_date = $3 AND status = $4
+         LIMIT 1`,
+        [session.user.id, classId, dateStr, 'confirmed']
+      );
+      if (duplicate.rowCount && duplicate.rowCount > 0) {
+        await client.query('ROLLBACK');
+        return NextResponse.json(
+          { error: 'You have already booked this class session.' },
           { status: 409 }
         );
       }
