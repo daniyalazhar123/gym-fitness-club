@@ -11,11 +11,13 @@ import { config } from '@/config/demo-data';
 export function NewsletterSection() {
   const [email, setEmail] = useState('');
   const [status, setStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
+  const [message, setMessage] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email) return;
     setStatus('submitting');
+    setMessage(null);
 
     try {
       const res = await fetch('/api/newsletter', {
@@ -23,21 +25,23 @@ export function NewsletterSection() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email }),
       });
+      const data = await res.json().catch(() => ({}));
 
-      if (res.status === 429) {
+      if (res.ok) {
+        setStatus('success');
+        // Double opt-in: the API asks the user to confirm via email.
+        setMessage(
+          data.message ||
+            'Check your inbox for a confirmation link to finish subscribing.'
+        );
+        setEmail('');
+      } else {
         setStatus('error');
-        return;
+        setMessage(data.error || 'Something went wrong. Please try again.');
       }
-
-      if (!res.ok) {
-        setStatus('error');
-        return;
-      }
-
-      setStatus('success');
-      setEmail('');
     } catch {
       setStatus('error');
+      setMessage('Network error. Please check your connection and try again.');
     }
   };
 
@@ -91,12 +95,12 @@ export function NewsletterSection() {
         </form>
         {status === 'success' && (
           <Text variant="small" className="mt-4 text-accent" role="status" aria-live="polite">
-            {newsletter.successMessage}
+            {message || newsletter.successMessage}
           </Text>
         )}
         {status === 'error' && (
           <Text variant="small" className="mt-4 text-destructive" role="alert">
-            Something went wrong. Please try again.
+            {message || 'Something went wrong. Please try again.'}
           </Text>
         )}
         <p className="mt-4 text-xs text-muted-foreground">

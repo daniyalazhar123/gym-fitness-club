@@ -1,15 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server';
+import Stripe from 'stripe';
 import { auth } from '@/lib/auth';
-import { logAuditEvent, requestAccountDeletion } from '@/lib/db';
+import {
+  logAuditEvent,
+  requestAccountDeletion,
+  deleteAccountData,
+  getMembershipByUserId,
+} from '@/lib/db';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { getClientIp } from '@/lib/request-ip';
 
 /**
- * Account deletion request endpoint.
- * SECURITY: Requires authenticated session. User can only delete their own account.
+ * Account deletion endpoint.
+ * SECURITY: Requires authenticated session. User can only delete their own
+ * account, and the deletion is REAL: an active Stripe subscription is
+ * cancelled first (no member keeps being billed after deletion), then every
+ * row belonging to the user is erased in one transaction. The UI warns
+ * "This action cannot be undone" — the backend now matches that promise.
  */
 export async function POST(request: NextRequest) {
-  // Verify authentication
   const session = await auth.api.getSession({
     headers: request.headers,
   });
@@ -28,11 +37,45 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  try {
-    const userId = session.user.id;
-    const email = session.user.email;
+  const userId = session.user.id;
+  const email = session.user.email;
 
-    // Log the deletion request (before any deletion happens)
+  try {
+    // 1. Cancel an active Stripe subscription BEFORE erasing data.
+    //    If cancellation fails, the account stays intact so the user can
+    //    retry — deleting a member who is still being billed is worse.
+    const membership = await getMembershipByUserId(userId).catch(() => null);
+    const subscriptionId = membership?.stripe_subscription_id;
+    if (subscriptionId && ['active', 'past_due', 'unpaid'].includes(membership?.status ?? '')) {
+      const secretKey = process.env.STRIPE_SECRET_KEY;
+      if (!secretKey) {
+        return NextResponse.json(
+          { error: 'Billing configuration missing. Please contact the front desk to close your account.' },
+          { status: 503 },
+        );
+      }
+      try {
+        const stripe = new Stripe(secretKey, { apiVersion: '2026-08-26.dahlia' });
+        await stripe.subscriptions.cancel(subscriptionId);
+        await logAuditEvent({
+          event: 'ACCOUNT_DELETION_SUBSCRIPTION_CANCELLED',
+          actor: userId,
+          resource: subscriptionId,
+          result: 'success',
+          ip_address: ip,
+        });
+      } catch {
+        return NextResponse.json(
+          {
+            error:
+              'Your membership could not be cancelled with the payment provider. Please cancel your membership first (or contact the front desk), then delete your account.',
+          },
+          { status: 409 },
+        );
+      }
+    }
+
+    // 2. Audit trail of the request (before erasure).
     await logAuditEvent({
       event: 'ACCOUNT_DELETION_REQUESTED',
       actor: userId,
@@ -41,17 +84,28 @@ export async function POST(request: NextRequest) {
       ip_address: ip,
     });
 
-    // Create a deletion request record (soft delete — actual deletion handled by admin or cron)
-    await requestAccountDeletion(userId, email);
+    // 3. Record the request (audit/history), then erase everything.
+    await requestAccountDeletion(userId, email ?? '');
+    await deleteAccountData(userId, email ?? '');
+
+    // 4. Final audit entry — actor id is intentionally retained in the
+    //    system event log (no personal data beyond the opaque id).
+    await logAuditEvent({
+      event: 'ACCOUNT_DELETED',
+      actor: userId,
+      resource: 'user',
+      result: 'success',
+      ip_address: ip,
+    });
 
     return NextResponse.json({
       success: true,
-      message: 'Your account deletion request has been submitted. Your data will be removed within 30 days.',
+      message: 'Your account and all associated data have been permanently deleted.',
     });
   } catch {
     await logAuditEvent({
       event: 'ACCOUNT_DELETION_FAILED',
-      actor: session.user.id,
+      actor: userId,
       resource: 'user',
       result: 'failure',
       ip_address: ip,

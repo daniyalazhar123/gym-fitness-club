@@ -186,7 +186,12 @@ export default function DashboardPage() {
                     onClick={async () => {
                       if (confirm('Are you sure you want to delete your account? This action cannot be undone.')) {
                         try {
-                          await fetch('/api/account/delete', { method: 'POST' });
+                          const res = await fetch('/api/account/delete', { method: 'POST' });
+                          if (!res.ok) {
+                            const data = await res.json().catch(() => ({}));
+                            alert(data.error || 'Failed to delete account. Please try again.');
+                            return;
+                          }
                           signOut({ fetchOptions: { onSuccess: () => router.push('/') } });
                         } catch {
                           alert('Failed to delete account. Please try again.');

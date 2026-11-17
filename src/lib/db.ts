@@ -114,19 +114,36 @@ export async function ensureSchema() {
     WHERE processed_at IS NULL
   `;
 
-  // Newsletter subscribers table
+  // Newsletter subscribers table (double opt-in columns added for
+  // pre-existing deployments via IF NOT EXISTS).
   await db`
     CREATE TABLE IF NOT EXISTS newsletter_subscribers (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       email TEXT NOT NULL,
       source TEXT NOT NULL DEFAULT 'newsletter_form',
       ip_address TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      confirm_token TEXT UNIQUE,
+      confirmed_at TIMESTAMPTZ,
+      unsubscribed_at TIMESTAMPTZ,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `;
   await db`
     CREATE UNIQUE INDEX IF NOT EXISTS newsletter_subscribers_email_idx
     ON newsletter_subscribers (email)
+  `;
+  await db`
+    ALTER TABLE newsletter_subscribers ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'pending'
+  `;
+  await db`
+    ALTER TABLE newsletter_subscribers ADD COLUMN IF NOT EXISTS confirm_token TEXT UNIQUE
+  `;
+  await db`
+    ALTER TABLE newsletter_subscribers ADD COLUMN IF NOT EXISTS confirmed_at TIMESTAMPTZ
+  `;
+  await db`
+    ALTER TABLE newsletter_subscribers ADD COLUMN IF NOT EXISTS unsubscribed_at TIMESTAMPTZ
   `;
 
   // Bookings table
@@ -194,7 +211,7 @@ export async function ensureSchema() {
     CREATE INDEX IF NOT EXISTS memberships_status_idx ON memberships (status)
   `;
   await db`
-    CREATE INDEX IF NOT EXISTS memberships_stripe_sub_idx ON memberships (stripe_subscription_id)
+    CREATE INDEX IF NOT EXISTS memberships_stripe_sub_id_idx ON memberships (stripe_subscription_id)
   `;
 
   // Better Auth creates the "user" table; add the role column when present.
@@ -287,26 +304,70 @@ export interface NewsletterSubscriber {
   email: string;
   source: string;
   ip_address?: string;
+  status: 'pending' | 'confirmed' | 'unsubscribed';
+  confirm_token?: string | null;
+  confirmed_at?: string | null;
+  unsubscribed_at?: string | null;
   created_at: string;
 }
 
 export async function insertNewsletterSubscriber(
-  subscriber: Omit<NewsletterSubscriber, 'id' | 'created_at'>
+  subscriber: Omit<NewsletterSubscriber, 'id' | 'created_at' | 'status' | 'confirmed_at' | 'unsubscribed_at'> & {
+    status?: 'pending' | 'confirmed';
+  }
 ): Promise<NewsletterSubscriber> {
   const db = getSql();
   const rows = await db`
-    INSERT INTO newsletter_subscribers (email, source, ip_address)
-    VALUES (${subscriber.email}, ${subscriber.source}, ${subscriber.ip_address ?? null})
-    ON CONFLICT (email) DO UPDATE SET source = EXCLUDED.source, ip_address = EXCLUDED.ip_address
-    RETURNING id, email, source, ip_address, created_at::text AS created_at
+    INSERT INTO newsletter_subscribers (email, source, ip_address, status, confirm_token)
+    VALUES (
+      ${subscriber.email},
+      ${subscriber.source},
+      ${subscriber.ip_address ?? null},
+      ${subscriber.status ?? 'pending'},
+      ${subscriber.confirm_token ?? null}
+    )
+    ON CONFLICT (email) DO UPDATE SET
+      source = EXCLUDED.source,
+      ip_address = EXCLUDED.ip_address,
+      status = 'pending',
+      confirm_token = EXCLUDED.confirm_token,
+      confirmed_at = NULL,
+      unsubscribed_at = NULL
+    RETURNING id, email, source, ip_address, status, confirm_token, confirmed_at::text AS confirmed_at, unsubscribed_at::text AS unsubscribed_at, created_at::text AS created_at
   `;
   return (rows as unknown as NewsletterSubscriber[])[0];
+}
+
+export async function confirmNewsletterSubscriber(
+  token: string
+): Promise<NewsletterSubscriber | null> {
+  const db = getSql();
+  const rows = await db`
+    UPDATE newsletter_subscribers
+    SET status = 'confirmed', confirmed_at = NOW(), unsubscribed_at = NULL
+    WHERE confirm_token = ${token} AND status <> 'unsubscribed'
+    RETURNING id, email, source, ip_address, status, confirmed_at::text AS confirmed_at, created_at::text AS created_at
+  `;
+  return (rows as unknown as NewsletterSubscriber[])[0] ?? null;
+}
+
+export async function unsubscribeNewsletterSubscriber(
+  token: string
+): Promise<NewsletterSubscriber | null> {
+  const db = getSql();
+  const rows = await db`
+    UPDATE newsletter_subscribers
+    SET status = 'unsubscribed', unsubscribed_at = NOW()
+    WHERE confirm_token = ${token}
+    RETURNING id, email, source, status, unsubscribed_at::text AS unsubscribed_at, created_at::text AS created_at
+  `;
+  return (rows as unknown as NewsletterSubscriber[])[0] ?? null;
 }
 
 export async function getNewsletterSubscribers(limit = 50): Promise<NewsletterSubscriber[]> {
   const db = getSql();
   const rows = await db`
-    SELECT id, email, source, ip_address, created_at::text AS created_at
+    SELECT id, email, source, ip_address, status, confirmed_at::text AS confirmed_at, unsubscribed_at::text AS unsubscribed_at, created_at::text AS created_at
     FROM newsletter_subscribers
     ORDER BY created_at DESC
     LIMIT ${limit}
@@ -651,6 +712,34 @@ export async function completeAccountDeletion(userId: string): Promise<void> {
     SET status = 'completed', completed_at = NOW()
     WHERE user_id = ${userId} AND status = 'pending'
   `;
+}
+
+/**
+ * Immediate, transactional erasure of everything belonging to one user.
+ * The user's own dashboard triggers this after an explicit confirmation.
+ * Stripe subscription cancellation happens BEFORE this runs (see
+ * /api/account/delete) so a member is never deleted while still billed.
+ * Audit rows are intentionally retained (system event log, user id only).
+ */
+export async function deleteAccountData(userId: string, email: string): Promise<void> {
+  const db = getSql();
+  await db.transaction((tx) => [
+    tx`DELETE FROM bookings WHERE user_id = ${userId}`,
+    tx`DELETE FROM booking_events WHERE user_id = ${userId}`,
+    tx`DELETE FROM memberships WHERE user_id = ${userId}`,
+    tx`DELETE FROM newsletter_subscribers WHERE email = ${email}`,
+    tx`DELETE FROM leads WHERE email = ${email}`,
+    // Better-auth owned tables (sessions/accounts reference the user).
+    tx`DELETE FROM session WHERE "userId" = ${userId}`,
+    tx`DELETE FROM account WHERE "userId" = ${userId}`,
+    tx`DELETE FROM "user" WHERE id = ${userId}`,
+    // Close out any pending deletion request for the record.
+    tx`
+      UPDATE deletion_requests
+      SET status = 'completed', completed_at = NOW()
+      WHERE user_id = ${userId} AND status = 'pending'
+    `,
+  ]);
 }
 
 // ─── Health Check ───

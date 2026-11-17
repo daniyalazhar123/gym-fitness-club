@@ -835,7 +835,7 @@ export const newsletterConfig: NewsletterConfig = {
   description: 'Get fitness tips, program updates, and exclusive offers.',
   placeholder: 'Enter your email',
   buttonText: 'Subscribe',
-  successMessage: 'Thank you! You\'re now subscribed.',
+  successMessage: 'Check your inbox to confirm your subscription.',
 };
 
 export const seoConfig: SEOConfig = {
