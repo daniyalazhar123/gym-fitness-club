@@ -1,0 +1,115 @@
+# Repair Progress — AURA FITNESS
+
+Working tree at start: 62 dirty/untracked entries, typecheck exit 2,
+lint exit 1, build exit 1 (27 TS errors). All pre-repair work preserved in
+baseline commit `5d89cda` on branch `repair/baseline-20261117`.
+
+## Batch 1 — `99ac689`
+- `src/components/ui/button.tsx`: restored shadcn-style API (variants
+  default/primary/outline/secondary/ghost/destructive/link, sizes
+  sm/default/lg/xl/icon*, `asChild` via `@radix-ui/react-slot`, `fullWidth`).
+  Root cause of the 27-error build failure.
+- `hero.tsx`: fixed framer props (`easing`→`ease`, `rotation`→`rotate`),
+  deterministic meteor positioning (no `Math.random()` hydration mismatch),
+  removed `@ts-ignore`, unused imports/state; slides + stats now come from
+  `heroConfig` with honest values (24 classes, 7 zones, 4 coaches,
+  5 AM–11 PM); marquee copy corrected ("Open 24/7" removed).
+- `src/app/api/vapi/session/route.ts`: fixed missing `await checkRateLimit`
+  (always-429 bug), shared `getClientIp`, removed unused var, honest docs.
+- `voice-agent.tsx` comment now describes reality (public key, no gate call).
+- eslint `--fix` applied (consistent-type-definitions, array-type, etc.).
+- Gates: typecheck 0, lint 0, build 0.
+
+## Batch 2 — `a3995d7`
+- FastAPI `/api/v1/agent/chat` now requires the shared API key
+  (`Depends(verify_api_key)` from `backend/security.py`, constant-time).
+  Ingest switched to the same shared dependency (single implementation).
+- `src/lib/request-ip.ts`: TRUST_PROXY-aware identity. Untrusted mode never
+  collapses to one global bucket — session-cookie identity, else
+  UA+language anon hash. Vercel `x-real-ip` trusted in prod; Cloud Run uses
+  LAST `x-forwarded-for` entry.
+- `src/app/join/success/page.tsx`: checkout data shown only when
+  `client_reference_id` matches the authenticated viewer; generic page
+  otherwise; lazy Stripe init (module-load crash removed).
+- `src/lib/admin.ts`: runtime auto-promotion via ADMIN_EMAILS REMOVED.
+  Roles are DB-only. New `scripts/bootstrap-admin.ts` promotes explicitly
+  with audit events.
+- `src/proxy.ts`: CSP/security headers now single-sourced in next.config.ts
+  (duplicates stripped); auth guard checks the `aura_fitness.session_token`
+  cookie prefix.
+- Env: `BACKEND_API_KEY` synced from backend `API_KEY` (value never
+  printed); `TRUST_PROXY=false` explicit for local dev.
+- Gates: typecheck 0, lint 0, build 0.
+
+## Batch 3 — `f989af0`
+- Contact `message` is now PERSISTED (`leads.message` column via runtime
+  `ADD COLUMN IF NOT EXISTS`; insertLead/getLeads updated).
+- Join funnel personal data (dob, emergency contacts, experience, goals,
+  injuries, preferred times) now captured as `leads.metadata` JSONB on the
+  "Your Information" step — no longer silently discarded.
+- Checkout errors are displayed inline (alert role) and form state is
+  preserved; 401 shows a sign-in link; state no longer wiped on failure.
+- Annual billing toggle disabled with "Coming soon" (no annual Stripe price
+  configured; API contract and UI now agree).
+- Bookings: `guest_email` forced to the authenticated session email
+  (mismatch → 400); duplicate confirmed booking per user/class/date blocked
+  in-transaction + partial unique index `bookings_user_class_date_uniq`.
+- Gates: typecheck 0, lint 0 (0 warnings), build 0.
+
+## Batch 4 — `6a12441` (Python, in place — nothing deleted)
+- Stripe webhook verification via official SDK
+  (`stripe.Webhook.construct_event`) — proven by self-test (valid accepted,
+  invalid rejected).
+- Processing failures now return 500 → Stripe retries (previously returned
+  200 and events were lost forever).
+- Event-id idempotency via new `stripe_webhook_events` table.
+- Shared `database.get_pool()` instead of a new asyncpg pool per event.
+- Sync `stripe.Subscription.retrieve` moved off the event loop
+  (`asyncio.to_thread`).
+- Manual verifier retained in security.py as documented fallback.
+
+## Batch 5 — `8e3d669`
+- Schema reconciliation: `scripts/setup-db.ts` now mirrors every table/index
+  from `src/lib/db.ts` ensureSchema + backend `database.py`
+  (rate_limits, booking_events, stripe_webhook_events, memberships; leads
+  message/metadata; newsletter opt-in columns; bookings unique index).
+  Index name aligned: `memberships_stripe_sub_id_idx`.
+- Account deletion is REAL: active Stripe subscription cancelled first
+  (409 with guidance if cancellation fails), then transactional erasure of
+  bookings, booking_events, memberships, newsletter, leads, better-auth
+  session/account/user rows; request + completion audited. Dashboard client
+  now checks the API response before signing out.
+- Newsletter double opt-in: `pending` → confirmation email (Resend REST,
+  optional in dev) → `/api/newsletter/confirm?token=` flips to `confirmed`;
+  one-click `/api/newsletter/unsubscribe?token=`; UI shows honest
+  "check your inbox" copy.
+- Env contract: `.env.example` + `backend/.env.example` rewritten
+  (`LLM_MODEL` fix — GROQ_MODEL was never read; VAPI/OMNIDIM/ADMIN_EMAILS
+  documented; API_KEY generation instructions).
+- Gates: typecheck 0, lint 0, build 0.
+
+## Batch 6 — `244dd43`
+- RAG: instructions moved to a real `system` role message; hardcoded prices/
+  trainer names/fake phone removed from the prompt; similarity gate
+  (MIN_SIMILARITY = 0.55) treats weak matches as noise; confidence derived
+  from actual retrieval similarities (min of used docs); async Cohere
+  embedding (`AsyncClientV2`) in the chat path; ingest embeds in a worker
+  thread.
+- Classes page: LIVE availability from new `GET /api/bookings/availability`
+  (aggregate counts only); static fake `booked` numbers ignored; fake
+  "Waitlist" button replaced by honest "Full" (server still enforces).
+- Booking modal: Tab focus trap (WCAG 2.4.3/2.1.2) + Escape retained.
+- Contact data: standard placeholders (555 number, example.com) + explicit
+  replace-before-launch comment; "24/7" contradictions fixed to extended
+  hours; "200+ partner locations" claim removed.
+- `image.tsx`: forced `unoptimized` for external images removed — Unsplash
+  already allowlisted in next.config; optimization now actually happens.
+- CI: `.github/workflows/ci.yml` — typecheck, lint, unit tests, build
+  (no secrets required), Python compile + unittest.
+- Tests: `tests/request-ip.test.ts` (7 passing, node:test + strip-types),
+  `backend/tests/test_signatures.py` (5 passing).
+
+## Final state
+- typecheck exit 0, lint exit 0 (0 warnings), build exit 0
+- Python py_compile exit 0, unittest 5/5, FastAPI app imports with routes
+- 7/7 node:test passing
