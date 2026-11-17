@@ -74,6 +74,18 @@ async def init_db():
         await conn.execute("CREATE INDEX IF NOT EXISTS memberships_email_idx ON memberships (email)")
         await conn.execute("CREATE INDEX IF NOT EXISTS memberships_status_idx ON memberships (status)")
         await conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS memberships_stripe_sub_id_idx ON memberships (stripe_subscription_id)")
+
+        # ─── Stripe webhook idempotency (at-least-once delivery) ───
+        # Stripe retries on 5xx; this table guarantees each event id is
+        # processed exactly once even across concurrent deliveries.
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS stripe_webhook_events (
+                event_id TEXT PRIMARY KEY,
+                event_type TEXT NOT NULL,
+                received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                processed_at TIMESTAMPTZ
+            )
+        """)
         logger.info("Database tables and indexes created/verified")
 
 

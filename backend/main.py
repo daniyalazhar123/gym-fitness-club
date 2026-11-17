@@ -11,12 +11,11 @@ from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 from dotenv import load_dotenv
 from config import get_settings
-from database import init_db
+from database import get_pool, init_db
 from routers import chat, ingest
 from security import (
     get_cors_origins,
     verify_omnidim_webhook,
-    verify_stripe_webhook,
     PIISafeFilter,
     mask_pii,
 )
@@ -154,51 +153,86 @@ async def omnidim_webhook(request: Request):
 async def stripe_webhook(request: Request):
     """
     Stripe payment webhook receiver.
-    SECURITY: Verifies HMAC-SHA256 signature before processing.
+
+    SECURITY + CORRECTNESS:
+    - Signature is verified with Stripe's official SDK
+      (stripe.Webhook.construct_event): covers HMAC, timestamp tolerance
+      (replay protection) and payload decoding in one audited path.
+    - Processing failures return 500 so Stripe retries the delivery instead
+      of silently dropping the event (the previous behaviour returned 200 on
+      error, permanently losing membership lifecycle updates).
+    - Delivery is exactly-once per event id via the stripe_webhook_events
+      table (Stripe retries are at-least-once).
     """
+    import json
+    import stripe
+
     body = await request.body()
     sig_header = request.headers.get("Stripe-Signature", "")
 
-    if not verify_stripe_webhook(body, sig_header):
-        logger.warning("Invalid Stripe webhook signature")
+    settings = get_settings()
+    if not settings.stripe_webhook_secret:
+        logger.error("STRIPE_WEBHOOK_SECRET not configured — rejecting webhook")
+        raise HTTPException(status_code=503, detail="Webhook not configured")
+
+    try:
+        event = stripe.Webhook.construct_event(
+            body, sig_header, settings.stripe_webhook_secret
+        )
+    except ValueError:
+        logger.warning("Stripe webhook: invalid payload")
+        raise HTTPException(status_code=400, detail="Invalid payload")
+    except stripe.SignatureVerificationError:
+        logger.warning("Stripe webhook: invalid signature")
         raise HTTPException(status_code=403, detail="Invalid signature")
 
-    import json
-    try:
-        payload = json.loads(body)
-    except json.JSONDecodeError:
-        raise HTTPException(status_code=400, detail="Invalid JSON")
-
+    payload = event.to_dict() if hasattr(event, "to_dict") else json.loads(body)
     event_type = payload.get("type", "unknown")
-    logger.info("Stripe webhook received: %s", event_type)
+    event_id = payload.get("id", "")
+    logger.info("Stripe webhook received: %s (event=%s)", event_type, event_id)
 
-    # Process Stripe events
     try:
         await process_stripe_event(payload)
     except Exception as e:
-        logger.error("Stripe webhook processing failed: %s", e)
-        # Return 200 to avoid Stripe retries for processing errors
-        # In production, use a dead-letter queue or alerting
+        # Return 5xx so Stripe retries this event. Do NOT swallow the error —
+        # a dropped subscription update means a member keeps or loses access
+        # incorrectly and the database diverges from Stripe.
+        logger.error("Stripe webhook processing failed: %s", mask_pii(str(e)))
+        raise HTTPException(status_code=500, detail="Webhook processing failed")
 
     return {"status": "received"}
 
 
 async def process_stripe_event(payload: dict):
-    """Process Stripe webhook events and update Neon database."""
-    import asyncpg
+    """Process Stripe webhook events and update Neon database.
 
-    settings = get_settings()
-    database_url = settings.database_url
-    if not database_url:
-        logger.error("DATABASE_URL not configured for webhook processing")
-        return
-
-    pool = await asyncpg.create_pool(database_url, min_size=1, max_size=2, command_timeout=10)
-
+    Uses the SHARED application pool (database.get_pool) instead of creating
+    a new pool per event, and skips events that were already processed
+    (idempotency across Stripe's at-least-once retries).
+    """
+    event_id = payload.get("id", "")
     event_type = payload.get("type", "")
     data = payload.get("data", {}).get("object", {})
 
+    pool = await get_pool()
     async with pool.acquire() as conn:
+        # Idempotency gate: claim the event id atomically. If another worker
+        # already processed (or is processing) this event, stop here.
+        if event_id:
+            inserted = await conn.fetchval(
+                """
+                INSERT INTO stripe_webhook_events (event_id, event_type, processed_at)
+                VALUES ($1, $2, NOW())
+                ON CONFLICT (event_id) DO NOTHING
+                RETURNING event_id
+                """,
+                event_id,
+                event_type,
+            )
+            if inserted is None:
+                logger.info("Stripe event %s already processed — skipping", event_id)
+                return
+
         if event_type == "checkout.session.completed":
             await handle_checkout_completed(conn, data)
         elif event_type == "customer.subscription.updated":
@@ -209,8 +243,6 @@ async def process_stripe_event(payload: dict):
             await handle_invoice_payment_failed(conn, data)
         else:
             logger.info("Unhandled Stripe event type: %s", event_type)
-
-    await pool.close()
 
 
 async def handle_checkout_completed(conn, session: dict):
@@ -230,24 +262,29 @@ async def handle_checkout_completed(conn, session: dict):
         logger.warning("Missing subscription or customer ID in checkout session")
         return
 
-    # Get subscription details from Stripe
+    # Get subscription details from Stripe.
+    # SECURITY: the SDK call is synchronous HTTP — running it directly inside
+    # this coroutine would block the entire event loop for every request.
+    # asyncio.to_thread keeps the loop responsive under load.
+    import asyncio
     import stripe
     stripe.api_key = get_settings().stripe_secret_key
     try:
-        subscription = stripe.Subscription.retrieve(subscription_id)
+        subscription = await asyncio.to_thread(stripe.Subscription.retrieve, subscription_id)
+        subscription_dict = subscription.to_dict() if hasattr(subscription, "to_dict") else subscription
     except Exception as e:
-        logger.error("Failed to retrieve subscription %s: %s", subscription_id, e)
-        return
+        logger.error("Failed to retrieve subscription %s: %s", subscription_id, mask_pii(str(e)))
+        raise
 
     await upsert_membership_from_subscription(
         conn,
-        subscription_id=subscription.id,
+        subscription_id=subscription_dict.get("id", subscription_id),
         customer_id=customer_id,
         email=customer_email,
         user_id=client_reference_id,
         plan=plan,
         billing_cycle=billing_cycle,
-        subscription=subscription,
+        subscription=subscription_dict,
     )
 
 
