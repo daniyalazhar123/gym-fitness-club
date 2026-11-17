@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from fastapi import APIRouter, HTTPException, Depends, Request
 from pydantic import BaseModel, Field
@@ -43,7 +44,9 @@ async def ingest_documents(
             item.metadata = sanitize_metadata(item.metadata)
 
         texts = [item.content for item in payload.items]
-        embeddings = embed(texts)
+        # The Cohere SDK call is synchronous HTTP — run it in a worker thread
+        # so the event loop is not blocked while embeddings are computed.
+        embeddings = await asyncio.to_thread(embed, texts)
 
         for item, emb in zip(payload.items, embeddings):
             await insert_document(

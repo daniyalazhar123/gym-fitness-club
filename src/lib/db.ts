@@ -695,6 +695,28 @@ export async function getAuditEvents(limit = 100): Promise<Record<string, unknow
 
 // ─── Account Deletion ───
 
+/**
+ * Live class availability: confirmed booking counts per (class, date) for
+ * the next 7 days. Public data (aggregate counts only, no PII) used by the
+ * classes page so displayed fill levels reflect the database, not static
+ * demo numbers.
+ */
+export async function getClassAvailability(): Promise<Record<string, number>> {
+  const db = getSql();
+  const rows = (await db`
+    SELECT class_id, class_date::text AS date, COUNT(*)::int AS booked
+    FROM bookings
+    WHERE status = 'confirmed'
+      AND class_date BETWEEN CURRENT_DATE AND CURRENT_DATE + 7
+    GROUP BY class_id, class_date
+  `) as unknown as { class_id: string; date: string; booked: number }[];
+  const availability: Record<string, number> = {};
+  for (const row of rows) {
+    availability[`${row.class_id}:${row.date}`] = row.booked;
+  }
+  return availability;
+}
+
 export async function requestAccountDeletion(userId: string, email: string): Promise<{ id: string }> {
   const db = getSql();
   const rows = await db`

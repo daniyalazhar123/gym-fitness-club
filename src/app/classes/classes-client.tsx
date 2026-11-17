@@ -35,8 +35,46 @@ export function ClassesPageClient() {
   const [selectedCategory, setSelectedCategory] = React.useState<string>('all');
   const [booking, setBooking] = React.useState<BookingState | null>(null);
   const [viewMode, setViewMode] = React.useState<'grid' | 'list'>('grid');
+  const [availability, setAvailability] = React.useState<Record<string, number> | null>(null);
   const autoCloseTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const modalCloseRef = React.useRef<HTMLButtonElement>(null);
+  const modalRef = React.useRef<HTMLDivElement>(null);
+
+  // Live availability: confirmed-booking counts per class/date from the API.
+  // null means "unknown" — the UI then shows capacity without a fill claim.
+  React.useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/bookings/availability');
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!cancelled && data?.availability) {
+          setAvailability(data.availability as Record<string, number>);
+        }
+      } catch {
+        // Availability is an enhancement; the page stays usable without it.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Next occurrence date for a weekly class slot (mirrors the API's logic:
+  // config day is 1=Mon..7=Sun, JS getDay() is 0=Sun..6=Sat).
+  const nextDateStr = (day: number): string => {
+    const today = new Date();
+    const date = new Date(today);
+    const diff = (day - today.getDay() + 7) % 7 || 7;
+    date.setDate(today.getDate() + diff);
+    return date.toISOString().split('T')[0];
+  };
+  const bookedFor = (cls: { id: string; day: number }): number | null => {
+    if (!availability) return null;
+    const key = `${cls.id}:${nextDateStr(cls.day)}`;
+    return key in availability ? availability[key] : 0;
+  };
 
   const filteredClasses = schedule.classes
     .filter((c) => c.day === selectedDay + 1)
@@ -60,8 +98,34 @@ export function ClassesPageClient() {
     if (!booking) return;
     document.body.style.overflow = 'hidden';
     const raf = window.requestAnimationFrame(() => modalCloseRef.current?.focus());
+    const getFocusable = (): HTMLElement[] => {
+      if (!modalRef.current) return [];
+      return Array.from(
+        modalRef.current.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )
+      ).filter((el) => el.offsetParent !== null);
+    };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') closeBooking();
+      if (event.key === 'Escape') {
+        closeBooking();
+        return;
+      }
+      // Focus trap: keep Tab cycling inside the modal (WCAG 2.4.3 / 2.1.2).
+      if (event.key === 'Tab') {
+        const focusable = getFocusable();
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+        if (event.shiftKey && (active === first || !modalRef.current?.contains(active))) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && active === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
     };
     document.addEventListener('keydown', onKey);
     return () => {
@@ -167,25 +231,32 @@ export function ClassesPageClient() {
             <div className="col-span-full sm:col-span-1 flex items-center justify-between gap-3 mt-1 sm:mt-0 sm:flex-col sm:items-end">
               <div className="flex items-center gap-2 mb-0 sm:mb-1">
                 <div className="text-xs text-muted-foreground">
-                  {cls.booked}/{cls.capacity} booked
+                  {(() => {
+                    const booked = bookedFor(cls);
+                    if (booked === null) return `Capacity: ${cls.capacity}`;
+                    return `${booked}/${cls.capacity} booked`;
+                  })()}
                 </div>
-                <div className="w-20 h-2 bg-muted rounded-full overflow-hidden hidden sm:block">
-                  <motion.div
-                    className="h-full bg-primary rounded-full"
-                    initial={{ width: 0 }}
-                    animate={{ width: `${(cls.booked / cls.capacity) * 100}%` }}
-                    transition={{ duration: 0.5, delay: 0.1 * index, ease: 'easeOut' }}
-                  />
-                </div>
+                {bookedFor(cls) !== null && (
+                  <div className="w-20 h-2 bg-muted rounded-full overflow-hidden hidden sm:block">
+                    <motion.div
+                      className="h-full bg-primary rounded-full"
+                      initial={{ width: 0 }}
+                      animate={{ width: `${((bookedFor(cls) ?? 0) / cls.capacity) * 100}%` }}
+                      transition={{ duration: 0.5, delay: 0.1 * index, ease: 'easeOut' }}
+                    />
+                  </div>
+                )}
               </div>
               <Button
                 size="sm"
-                variant={cls.booked >= cls.capacity ? 'outline' : 'primary'}
-                disabled={cls.booked >= cls.capacity}
+                variant={bookedFor(cls) !== null && (bookedFor(cls) ?? 0) >= cls.capacity ? 'outline' : 'primary'}
+                disabled={bookedFor(cls) !== null && (bookedFor(cls) ?? 0) >= cls.capacity}
+                title={bookedFor(cls) !== null && (bookedFor(cls) ?? 0) >= cls.capacity ? 'This session is full' : undefined}
                 onClick={() => openBooking(cls)}
                 className="w-full sm:w-auto min-h-[44px]"
               >
-                {cls.booked >= cls.capacity ? 'Waitlist' : 'Book'}
+                {bookedFor(cls) !== null && (bookedFor(cls) ?? 0) >= cls.capacity ? 'Full' : 'Book'}
               </Button>
             </div>
           </div>
@@ -222,25 +293,30 @@ export function ClassesPageClient() {
       <td className="p-4 text-sm text-muted-foreground">{cls.duration} min</td>
       <td className="p-4">
         <div className="flex items-center gap-2">
-          <div className="w-24 h-2 bg-muted rounded-full overflow-hidden">
-            <motion.div
-              className="h-full bg-primary rounded-full"
-              initial={{ width: 0 }}
-              animate={{ width: `${(cls.booked / cls.capacity) * 100}%` }}
-              transition={{ duration: 0.5, delay: 0.1 * index }}
-            />
-          </div>
-          <span className="text-xs text-muted-foreground">{cls.booked}/{cls.capacity}</span>
+          {bookedFor(cls) !== null && (
+            <div className="w-24 h-2 bg-muted rounded-full overflow-hidden">
+              <motion.div
+                className="h-full bg-primary rounded-full"
+                initial={{ width: 0 }}
+                animate={{ width: `${((bookedFor(cls) ?? 0) / cls.capacity) * 100}%` }}
+                transition={{ duration: 0.5, delay: 0.1 * index }}
+              />
+            </div>
+          )}
+          <span className="text-xs text-muted-foreground">
+            {bookedFor(cls) === null ? `Capacity: ${cls.capacity}` : `${bookedFor(cls)}/${cls.capacity}`}
+          </span>
         </div>
       </td>
       <td className="p-4">
         <Button
           size="sm"
-          variant={cls.booked >= cls.capacity ? 'outline' : 'primary'}
-          disabled={cls.booked >= cls.capacity}
+          variant={bookedFor(cls) !== null && (bookedFor(cls) ?? 0) >= cls.capacity ? 'outline' : 'primary'}
+          disabled={bookedFor(cls) !== null && (bookedFor(cls) ?? 0) >= cls.capacity}
+          title={bookedFor(cls) !== null && (bookedFor(cls) ?? 0) >= cls.capacity ? 'This session is full' : undefined}
           onClick={() => openBooking(cls)}
         >
-          {cls.booked >= cls.capacity ? 'Waitlist' : 'Book'}
+          {bookedFor(cls) !== null && (bookedFor(cls) ?? 0) >= cls.capacity ? 'Full' : 'Book'}
         </Button>
       </td>
     </motion.tr>
@@ -463,6 +539,7 @@ export function ClassesPageClient() {
       <AnimatePresence>
         {booking && currentClass && (
           <motion.div
+            ref={modalRef}
             className="fixed inset-0 z-[var(--z-modal-backdrop)] bg-black/60 backdrop-blur-sm overflow-y-auto"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -518,16 +595,22 @@ export function ClassesPageClient() {
                       >
                         {INTENSITY_LEVELS[currentClass.intensity].label}
                       </Badge>
-                      <span>{currentClass.booked}/{currentClass.capacity} booked</span>
+                      <span>
+                        {bookedFor(currentClass) === null
+                          ? `Capacity: ${currentClass.capacity}`
+                          : `${bookedFor(currentClass)}/${currentClass.capacity} booked`}
+                      </span>
                     </div>
-                    <div className="w-20 h-2 bg-muted rounded-full overflow-hidden mx-auto">
-                      <motion.div
-                        className="h-full bg-primary rounded-full"
-                        initial={{ width: 0 }}
-                        animate={{ width: `${(currentClass.booked / currentClass.capacity) * 100}%` }}
-                        transition={{ duration: 0.5 }}
-                      />
-                    </div>
+                    {bookedFor(currentClass) !== null && (
+                      <div className="w-20 h-2 bg-muted rounded-full overflow-hidden mx-auto">
+                        <motion.div
+                          className="h-full bg-primary rounded-full"
+                          initial={{ width: 0 }}
+                          animate={{ width: `${((bookedFor(currentClass) ?? 0) / currentClass.capacity) * 100}%` }}
+                          transition={{ duration: 0.5 }}
+                        />
+                      </div>
+                    )}
                     <div className="flex gap-3">
                       <Button variant="outline" className="flex-1" onClick={closeBooking}>
                         Cancel
@@ -536,9 +619,9 @@ export function ClassesPageClient() {
                         variant="primary"
                         className="flex-1"
                         onClick={() => setBooking(prev => prev ? { ...prev, step: 'details' } : null)}
-                        disabled={currentClass.booked >= currentClass.capacity}
+                        disabled={bookedFor(currentClass) !== null && (bookedFor(currentClass) ?? 0) >= currentClass.capacity}
                       >
-                        {currentClass.booked >= currentClass.capacity ? 'Join Waitlist' : 'Confirm Booking'}
+                        {bookedFor(currentClass) !== null && (bookedFor(currentClass) ?? 0) >= currentClass.capacity ? 'Session Full' : 'Confirm Booking'}
                       </Button>
                     </div>
                   </div>

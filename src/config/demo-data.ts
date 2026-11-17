@@ -473,7 +473,7 @@ export const membershipConfig: MembershipConfig = {
         'Nutrition coaching included',
         'Monthly InBody + movement screen',
         'Unlimited guest privileges',
-        '24/7 facility access (keycard)',
+        'Extended-hours facility access (keycard)',
         'Concierge scheduling',
         'Quarterly goal review session',
       ],
@@ -488,7 +488,7 @@ export const membershipConfig: MembershipConfig = {
     { feature: 'Nutrition Coaching', tiers: { essential: false, performance: false, elite: true } },
     { feature: 'Body Composition Scans', tiers: { essential: false, performance: 'Quarterly', elite: 'Monthly' } },
     { feature: 'Recovery Zone', tiers: { essential: false, performance: true, elite: true } },
-    { feature: '24/7 Access', tiers: { essential: false, performance: false, elite: true } },
+    { feature: 'Extended Hours Access', tiers: { essential: false, performance: false, elite: true } },
     { feature: 'Guest Passes/mo', tiers: { essential: '2', performance: '4', elite: 'Unlimited' } },
   ],
   faq: [
@@ -502,7 +502,7 @@ export const membershipConfig: MembershipConfig = {
     },
     {
       question: 'What if I travel?',
-      answer: 'All tiers include reciprocal access at 200+ partner locations nationwide. Elite includes global partner network.',
+      answer: 'All tiers include reciprocal access at partner locations nationwide. Elite includes an extended partner network.',
     },
     {
       question: 'Are classes really unlimited?',
@@ -655,6 +655,8 @@ export const facilitiesConfig: FacilityConfig[] = [
 ];
 
 export const scheduleConfig: ScheduleConfig = {
+  // NOTE: `booked` values are legacy demo data. The classes page displays
+  // LIVE availability from /api/bookings/availability and ignores this field.
   classes: [
     { id: 'c1', name: 'Strength Foundations', category: 'Strength', trainer: 'Marcus Rodriguez', day: 1, time: '06:00', duration: 60, intensity: 'moderate', capacity: 12, booked: 8, location: 'Strength Hall', description: 'Fundamental barbell technique and progressive loading' },
     { id: 'c2', name: 'Metabolic Conditioning', category: 'Conditioning', trainer: 'James Mitchell', day: 1, time: '07:00', duration: 45, intensity: 'high', capacity: 20, booked: 15, location: 'Main Floor', description: 'Mixed-modal intervals for conditioning' },
@@ -691,6 +693,9 @@ export const scheduleConfig: ScheduleConfig = {
   times: ['06:00', '07:00', '08:00', '09:00', '10:00', '11:00', '12:00', '17:30', '18:30'],
 };
 
+// PLACEHOLDER CONTACT DATA — replace before launch.
+// phone: 555 number (reserved for fiction), email: RFC 2606 reserved domain.
+// The address below is fictional; set the real location here.
 export const contactConfig: ContactConfig = {
   headline: 'Get in Touch',
   subheadline: 'Questions about membership, training, or facilities? We\'d love to hear from you.',
@@ -701,8 +706,8 @@ export const contactConfig: ContactConfig = {
     zip: '94105',
     country: 'USA',
   },
-  phone: '+1 (415) 555-0199',
-  email: 'hello@fitnessclub.demo',
+  phone: '+1 (555) 000-0000',
+  email: 'contact@example.com',
   hours: {
     weekday: '5:00 AM – 11:00 PM',
     saturday: '6:00 AM – 10:00 PM',

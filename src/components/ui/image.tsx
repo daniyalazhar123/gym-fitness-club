@@ -45,8 +45,6 @@ export function Image({
     hero: 'rounded-[var(--radius-card)]',
   };
 
-  const isExternal = src.startsWith('http');
-
   const wrapperClassName = cn(
     'relative overflow-hidden',
     fill && 'absolute inset-0',
@@ -65,7 +63,7 @@ export function Image({
           alt={alt}
           priority={priority}
           fill={fill}
-          unoptimized={isExternal ? true : unoptimized}
+          unoptimized={unoptimized}
           sizes={resolvedSizes}
           className={cn(
             'object-cover object-center transition-opacity duration-300',
