@@ -75,3 +75,5 @@ tc-1.txt
 lint-1.txt
 lint-2.txt
 eslint-fix.txt
+
+final-*.txt
