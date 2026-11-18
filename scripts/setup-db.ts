@@ -43,6 +43,9 @@ async function main() {
   await sql`
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS metadata JSONB
   `;
+  // Account deletion matches leads by email case-insensitively; this index
+  // keeps that lookup on an index scan instead of a sequential scan.
+  await sql`CREATE INDEX IF NOT EXISTS leads_email_lower_idx ON leads (lower(email))`;
   console.log('  ✓ leads');
 
   // Audit log table
@@ -59,19 +62,27 @@ async function main() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `;
+  // Admin views list audit rows newest-first.
+  await sql`CREATE INDEX IF NOT EXISTS audit_log_created_at_idx ON audit_log (created_at DESC)`;
   console.log('  ✓ audit_log');
 
-  // Account deletion requests table
+  // Account deletion requests table. Email is nullable: it is scrubbed to
+  // NULL once the deletion completes so the request record carries no PII.
   await sql`
     CREATE TABLE IF NOT EXISTS deletion_requests (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       user_id TEXT NOT NULL,
-      email TEXT NOT NULL,
+      email TEXT,
       requested_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       completed_at TIMESTAMPTZ,
       status TEXT NOT NULL DEFAULT 'pending'
     )
   `;
+  // Pre-existing deployments created this column NOT NULL; relax it. Running
+  // DROP NOT NULL on an already-nullable column is a no-op.
+  await sql`ALTER TABLE deletion_requests ALTER COLUMN email DROP NOT NULL`;
+  // Scrub emails from deletion requests that completed before this change.
+  await sql`UPDATE deletion_requests SET email = NULL WHERE status = 'completed' AND email IS NOT NULL`;
   console.log('  ✓ deletion_requests');
 
   // Newsletter subscribers table (double opt-in)
@@ -98,6 +109,34 @@ async function main() {
   await sql`ALTER TABLE newsletter_subscribers ADD COLUMN IF NOT EXISTS confirmed_at TIMESTAMPTZ`;
   await sql`ALTER TABLE newsletter_subscribers ADD COLUMN IF NOT EXISTS unsubscribed_at TIMESTAMPTZ`;
   console.log('  ✓ newsletter_subscribers');
+
+  // Bookings table
+  await sql`
+    CREATE TABLE IF NOT EXISTS bookings (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id TEXT,
+      guest_email TEXT,
+      class_id TEXT NOT NULL,
+      class_name TEXT NOT NULL,
+      class_date DATE NOT NULL,
+      class_time TIME NOT NULL,
+      trainer TEXT NOT NULL,
+      location TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'confirmed',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+  console.log('  ✓ bookings');
+  await sql`CREATE INDEX IF NOT EXISTS bookings_user_id_idx ON bookings (user_id)`;
+  await sql`CREATE INDEX IF NOT EXISTS bookings_guest_email_idx ON bookings (guest_email)`;
+  await sql`CREATE INDEX IF NOT EXISTS bookings_class_date_idx ON bookings (class_date)`;
+  // One confirmed booking per user per class per date (partial unique index —
+  // cancels clear status, allowing re-booking).
+  await sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS bookings_user_class_date_uniq
+    ON bookings (user_id, class_id, class_date)
+    WHERE status = 'confirmed'
+  `;
 
   // Postgres-backed rate limiter shared by all serverless instances
   await sql`

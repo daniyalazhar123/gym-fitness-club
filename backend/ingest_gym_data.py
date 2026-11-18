@@ -95,7 +95,7 @@ def build_knowledge_chunks():
         "metadata": {"category": "general", "title": "About AURA FITNESS"},
     })
     chunks.append({
-        "content": "AURA FITNESS is located at 1250 Fitness Boulevard, San Francisco, CA 94105, USA. Phone: +1 (415) 555-0199. Email: hello@fitnessclub.demo. We are open weekdays 5:00 AM to 11:00 PM, Saturday 6:00 AM to 10:00 PM, and Sunday 7:00 AM to 9:00 PM.",
+        "content": "AURA FITNESS is located at 1250 Fitness Boulevard, San Francisco, CA 94105, USA. Phone: +1 (555) 000-0000. Email: contact@example.com. We are open weekdays 5:00 AM to 11:00 PM, Saturday 6:00 AM to 10:00 PM, and Sunday 7:00 AM to 9:00 PM.",
         "metadata": {"category": "contact", "title": "Contact & Location"},
     })
 
@@ -117,7 +117,7 @@ def build_knowledge_chunks():
         "metadata": {"category": "membership", "title": "Elite Membership Plan"},
     })
     chunks.append({
-        "content": "Membership FAQ: Yes, you can change tiers anytime - upgrade with prorated billing, downgrade at next billing cycle, no penalties. There is no long-term contract for monthly plans. Annual plans save approximately 17% and auto-renew unless cancelled 30 days prior. All tiers include reciprocal access at 200+ partner locations nationwide; Elite includes a global partner network. Performance and Elite members can book unlimited classes. Booking opens 7 days ahead for Performance, 14 days for Elite. We accept major credit/debit cards, ACH for annual plans, and HSA/FSA with provider letter. There is a 30-day experience guarantee - if not satisfied within 30 days, we refund your first month.",
+        "content": "Membership FAQ: Yes, you can change tiers anytime - upgrade with prorated billing, downgrade at next billing cycle, no penalties. There is no long-term contract for monthly plans. Annual billing is listed as coming soon and cannot currently be purchased online; annual prices shown are indicative only. All tiers include reciprocal access at 200+ partner locations nationwide; Elite includes a global partner network. Performance and Elite members can book unlimited classes. Booking opens 7 days ahead for Performance, 14 days for Elite. We accept major credit/debit cards, ACH for annual plans, and HSA/FSA with provider letter. There is a 30-day experience guarantee - if not satisfied within 30 days, we refund your first month.",
         "metadata": {"category": "membership", "title": "Membership FAQ"},
     })
     chunks.append({

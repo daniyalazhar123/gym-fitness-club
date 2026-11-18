@@ -111,5 +111,41 @@ baseline commit `5d89cda` on branch `repair/baseline-20261117`.
 
 ## Final state
 - typecheck exit 0, lint exit 0 (0 warnings), build exit 0
-- Python py_compile exit 0, unittest 5/5, FastAPI app imports with routes
+- Python py_compile exit 0, unittest 12/12, FastAPI app imports with routes
 - 7/7 node:test passing
+
+## Post-audit remediation (independent verification, Nov 18 2026)
+
+An independent read-only audit of the nine repair commits verified the
+security claims and found one repair-introduced regression plus several
+gaps. All findings were fixed in place (no deletions):
+
+- [HIGH] `scripts/setup-db.ts` had lost the `bookings` table and its four
+  indexes in Batch 5 — restored verbatim from `src/lib/db.ts` so the
+  documented first-run sequence provisions a complete schema again.
+- [MED] `deletion_requests.email` is now nullable and scrubbed to NULL when
+  a deletion completes; `ensureSchema` relaxes the old NOT NULL constraint
+  and scrubs already-completed rows on next boot.
+- [MED] Account deletion now matches `leads`/`newsletter_subscribers` emails
+  case-insensitively; the contact form lowercases emails at insert (matching
+  the membership/newsletter routes).
+- [MED] `ensureSchema` failures are no longer fire-and-forget swallowed:
+  schema init is memoized and every query (incl. `db.transaction`) waits on
+  it, closing the cold-start race where requests ran before DDL completed.
+- [MED] Startup validation added for `LLM_MODEL` (`backend/llm_check.py`):
+  a model absent from the provider catalog aborts the boot with a clear
+  message; transient catalog/network problems warn only (fail-soft).
+- [MED] `backend/ingest_gym_data.py` seed no longer carries the retired fake
+  contact data or "annual auto-renews" claims; it now mirrors the site's
+  placeholder contact set and the annual-billing "coming soon" state.
+  NOTE: re-run `backend/ingest_gym_data.py` (or `/ingest`) to refresh the
+  live vector store — this touches the production documents table and is
+  left to the operator.
+- [LOW] New indexes: `leads_email_lower_idx`, `audit_log_created_at_idx`
+  (both schema sources).
+- [LOW] Committed verification artifacts (`build-*.txt`, `tc-*.txt`,
+  `lint-*.txt`, `eslint-fix.txt`) untracked; `.gitignore` now covers the
+  glob patterns. Files remain on disk.
+- [MED] Test suite extended: `backend/tests/test_api_key_auth.py` (4 tests,
+  API-key fail-closed/403 behavior) and `backend/tests/test_model_validation.py`
+  (3 tests) — 12/12 backend tests passing.

@@ -56,3 +56,22 @@ Status legend: FIXED AND VERIFIED / FIXED IN CODE (runtime verify pending) / FOU
   - Rotate VAPI_API_KEY + OMNIDIM_WEBHOOK_SECRET.
 - Set `TRUST_PROXY=true` in production (Vercel/Cloud Run) — required for real per-IP rate limiting.
 - Never commit real `.env` files; `.env.example` files document the contract.
+
+## Data retention policy
+
+- `deletion_requests`: the plaintext email is scrubbed to `NULL` the moment a
+  deletion completes (`completeAccountDeletion` and `deleteAccountData`).
+  Historical rows that completed before this change are scrubbed on the next
+  application boot by `ensureSchema` (and by `scripts/setup-db.ts`).
+- `leads`: deleted on account deletion using a case-insensitive email match
+  (`lower(email) = lower($1)`, indexed by `leads_email_lower_idx`). Leads may
+  contain sensitive `metadata` (date of birth, emergency contacts, injuries).
+  No time-based purge exists yet — set a retention window (e.g., delete leads
+  older than 12 months via a scheduled job) before production launch.
+- `audit_log`: retained indefinitely by design. Rows record opaque actor ids
+  and event names only; the actor id survives deletion intentionally so
+  security events remain attributable.
+- `newsletter_subscribers.confirm_token`: single-use 256-bit random token
+  stored in plaintext. Acceptable for a single-use token; hashing at rest is
+  a further hardening option. Confirm/unsubscribe links carry the token in a
+  GET query string, so server access logs may contain one-time links.

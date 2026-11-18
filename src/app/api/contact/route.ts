@@ -41,7 +41,7 @@ export async function POST(request: NextRequest) {
 
     await insertLead({
       name: String(name).trim(),
-      email: String(email).trim(),
+      email: String(email).trim().toLowerCase(),
       phone: phone ? String(phone).trim() : undefined,
       message: message ? String(message).trim() : undefined,
       source: 'contact_form',

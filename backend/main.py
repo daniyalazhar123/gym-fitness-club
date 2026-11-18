@@ -12,6 +12,7 @@ from slowapi.errors import RateLimitExceeded
 from dotenv import load_dotenv
 from config import get_settings
 from database import get_pool, init_db
+from llm_check import validate_llm_model
 from routers import chat, ingest
 from security import (
     get_cors_origins,
@@ -45,6 +46,13 @@ async def lifespan(app: FastAPI):
         logger.info("Database initialized successfully")
     except Exception as e:
         logger.critical("Database init failed: %s", mask_pii(str(e)))
+        raise
+    try:
+        # Fail fast on a misconfigured LLM_MODEL; transient catalog/network
+        # issues only warn inside validate_llm_model (fail-soft).
+        await validate_llm_model()
+    except Exception as e:
+        logger.critical("LLM model validation failed: %s", str(e))
         raise
     yield
     logger.info("Application shutting down")

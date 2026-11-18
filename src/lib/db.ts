@@ -2,7 +2,7 @@ import { neon, NeonQueryFunction } from '@neondatabase/serverless';
 
 // Lazy initialization — avoids crashing during build when env vars aren't available
 let _sql: NeonQueryFunction<boolean, boolean> | null = null;
-let _schemaInitialized = false;
+let _schemaInitPromise: Promise<void> | null = null;
 
 function getDbUrl(): string {
   const url = process.env.DATABASE_URL;
@@ -12,13 +12,47 @@ function getDbUrl(): string {
   return url;
 }
 
-function getSql(): NeonQueryFunction<boolean, boolean> {
+function getRawSql(): NeonQueryFunction<boolean, boolean> {
   if (!_sql) {
-    const url = getDbUrl();
-    _sql = neon(url);
-    // Initialize schema on first connection
-    ensureSchema().catch(console.error);
+    _sql = neon(getDbUrl());
   }
+  return _sql;
+}
+
+// Schema initialization is memoized so DDL runs once per process and is
+// retried after a failure. DDL errors are logged loudly but do not reject:
+// tables usually pre-exist and queries must keep working.
+function ensureSchemaReady(): Promise<void> {
+  if (!_schemaInitPromise) {
+    _schemaInitPromise = ensureSchema().catch((error) => {
+      _schemaInitPromise = null;
+      console.error('[db] ensureSchema failed — continuing without schema init:', error);
+    });
+  }
+  return _schemaInitPromise;
+}
+
+function getSql(): NeonQueryFunction<boolean, boolean> {
+  if (_sql) return _sql;
+  const raw = getRawSql();
+  const proxy = new Proxy(raw, {
+    apply(target, thisArg, args) {
+      // Every query waits for schema DDL, closing the cold-start race where
+      // requests used to execute before CREATE TABLE IF NOT EXISTS completed.
+      return ensureSchemaReady().then(() => Reflect.apply(target, thisArg, args));
+    },
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver);
+      if (typeof value === 'function' && prop !== 'then') {
+        return (...args: unknown[]) =>
+          ensureSchemaReady().then(() => (value as (...a: unknown[]) => unknown).apply(target, args));
+      }
+      return value;
+    },
+  });
+  _sql = proxy as unknown as NeonQueryFunction<boolean, boolean>;
+  // Kick off DDL immediately; queries above wait on the same promise.
+  void ensureSchemaReady();
   return _sql;
 }
 
@@ -29,9 +63,7 @@ export function sql(strings: TemplateStringsArray, ...values: unknown[]) {
 }
 
 export async function ensureSchema() {
-  if (_schemaInitialized) return;
-
-  const db = getSql();
+  const db = getRawSql();
   await db`
     CREATE TABLE IF NOT EXISTS leads (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -52,6 +84,11 @@ export async function ensureSchema() {
   await db`
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS metadata JSONB
   `;
+  // Account deletion matches leads by email case-insensitively; this index
+  // keeps that lookup on an index scan instead of a sequential scan.
+  await db`
+    CREATE INDEX IF NOT EXISTS leads_email_lower_idx ON leads (lower(email))
+  `;
 
   // Audit log table for security events
   await db`
@@ -67,17 +104,31 @@ export async function ensureSchema() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `;
+  // Admin views list audit rows newest-first.
+  await db`
+    CREATE INDEX IF NOT EXISTS audit_log_created_at_idx ON audit_log (created_at DESC)
+  `;
 
-  // Account deletion requests table
+  // Account deletion requests table. Email is nullable: it is scrubbed to
+  // NULL once the deletion completes so the request record carries no PII.
   await db`
     CREATE TABLE IF NOT EXISTS deletion_requests (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       user_id TEXT NOT NULL,
-      email TEXT NOT NULL,
+      email TEXT,
       requested_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       completed_at TIMESTAMPTZ,
       status TEXT NOT NULL DEFAULT 'pending'
     )
+  `;
+  // Pre-existing deployments created this column NOT NULL; relax it. Running
+  // DROP NOT NULL on an already-nullable column is a no-op.
+  await db`
+    ALTER TABLE deletion_requests ALTER COLUMN email DROP NOT NULL
+  `;
+  // Scrub emails from deletion requests that completed before this change.
+  await db`
+    UPDATE deletion_requests SET email = NULL WHERE status = 'completed' AND email IS NOT NULL
   `;
 
   // Postgres-backed rate limiter shared by all serverless instances.
@@ -224,7 +275,7 @@ export async function ensureSchema() {
     END $$;
   `;
 
-  _schemaInitialized = true;
+
 }
 
 export type UserRole = 'member' | 'admin';
@@ -731,7 +782,7 @@ export async function completeAccountDeletion(userId: string): Promise<void> {
   const db = getSql();
   await db`
     UPDATE deletion_requests
-    SET status = 'completed', completed_at = NOW()
+    SET status = 'completed', completed_at = NOW(), email = NULL
     WHERE user_id = ${userId} AND status = 'pending'
   `;
 }
@@ -749,16 +800,17 @@ export async function deleteAccountData(userId: string, email: string): Promise<
     tx`DELETE FROM bookings WHERE user_id = ${userId}`,
     tx`DELETE FROM booking_events WHERE user_id = ${userId}`,
     tx`DELETE FROM memberships WHERE user_id = ${userId}`,
-    tx`DELETE FROM newsletter_subscribers WHERE email = ${email}`,
-    tx`DELETE FROM leads WHERE email = ${email}`,
+    tx`DELETE FROM newsletter_subscribers WHERE lower(email) = lower(${email})`,
+    tx`DELETE FROM leads WHERE lower(email) = lower(${email})`,
     // Better-auth owned tables (sessions/accounts reference the user).
     tx`DELETE FROM session WHERE "userId" = ${userId}`,
     tx`DELETE FROM account WHERE "userId" = ${userId}`,
     tx`DELETE FROM "user" WHERE id = ${userId}`,
-    // Close out any pending deletion request for the record.
+    // Close out any pending deletion request, scrubbing its email (no PII
+    // survives an approved erasure).
     tx`
       UPDATE deletion_requests
-      SET status = 'completed', completed_at = NOW()
+      SET status = 'completed', completed_at = NOW(), email = NULL
       WHERE user_id = ${userId} AND status = 'pending'
     `,
   ]);

@@ -70,10 +70,10 @@ build-log.txt
 tc-baseline.txt
 lint-baseline.txt
 
-build-1.txt
-tc-1.txt
-lint-1.txt
-lint-2.txt
-eslint-fix.txt
+build-*.txt
+tc-*.txt
+lint-*.txt
+eslint-*.txt
+verify-*.txt
 
 final-*.txt
