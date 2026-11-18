@@ -58,8 +58,10 @@ baseline commit `5d89cda` on branch `repair/baseline-20261117`.
 
 ## Batch 4 — `6a12441` (Python, in place — nothing deleted)
 - Stripe webhook verification via official SDK
-  (`stripe.Webhook.construct_event`) — proven by self-test (valid accepted,
-  invalid rejected).
+  (`stripe.Webhook.construct_event`) — SDK path verified by code review;
+  the retained manual verifier is covered by unit tests
+  (`backend/tests/test_signatures.py`: valid accepted, invalid + wrong
+  secret + replay rejected).
 - Processing failures now return 500 → Stripe retries (previously returned
   200 and events were lost forever).
 - Event-id idempotency via new `stripe_webhook_events` table.
@@ -74,6 +76,8 @@ baseline commit `5d89cda` on branch `repair/baseline-20261117`.
   (rate_limits, booking_events, stripe_webhook_events, memberships; leads
   message/metadata; newsletter opt-in columns; bookings unique index).
   Index name aligned: `memberships_stripe_sub_id_idx`.
+  (This claim later proved incomplete — the bookings table was lost in this
+  batch and restored in the post-audit remediation below.)
 - Account deletion is REAL: active Stripe subscription cancelled first
   (409 with guidance if cancellation fails), then transactional erasure of
   bookings, booking_events, memberships, newsletter, leads, better-auth

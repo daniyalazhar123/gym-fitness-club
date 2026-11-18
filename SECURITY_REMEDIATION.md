@@ -22,7 +22,7 @@ Status legend: FIXED AND VERIFIED / FIXED IN CODE (runtime verify pending) / FOU
 | Finding | Status |
 |---|---|
 | Python webhook returned 200 on processing failure → events lost permanently | FIXED IN CODE — 500 → Stripe retry; unit-tested signature helpers |
-| Manual HMAC verification | FIXED IN CODE — official `stripe.Webhook.construct_event`; self-tested |
+| Manual HMAC verification | FIXED IN CODE — official `stripe.Webhook.construct_event`; SDK path code-verified (not unit-tested); the retained manual verifier IS unit-tested in `backend/tests/test_signatures.py` |
 | Webhook replay risk (no timestamp handling in manual path) | FIXED IN CODE — SDK enforces tolerance |
 | Duplicate processing on Stripe retries | FIXED IN CODE — `stripe_webhook_events` idempotency table |
 | New asyncpg pool per event | FIXED IN CODE — shared `database.get_pool()` |
@@ -47,7 +47,13 @@ Status legend: FIXED AND VERIFIED / FIXED IN CODE (runtime verify pending) / FOU
 | Sync Cohere calls blocked the loop | FIXED IN CODE — AsyncClientV2 + to_thread for ingest |
 
 ## Secrets (FOUNDER ACTION REQUIRED)
-- Verified NOT present in git history (`git log -S` checks during audit).
+- Verified NOT present in git history. Re-confirmed Nov 18 2026 with pickaxe
+  scans (`git log --all -S`) across all commits for `sk_live`, `whsec_`,
+  `rk_live_`, `postgresql://`, `postgres://`, `BEGIN PRIVATE KEY`,
+  `sk-proj-`: the only matches are documentation prose and unittest
+  constants (including a deliberate 5-character forged-secret test token);
+  filename scans show no `.env`/`.pem`/key file was ever added to any
+  commit — only the `.env.example` templates.
 - Treat all `.env` values as burned anyway (they existed on disk):
   - Rotate Neon DB password (Neon dashboard → Roles → Reset password; update `DATABASE_URL` in root .env AND backend/.env).
   - Rotate `BETTER_AUTH_SECRET` (regenerate 32+ random chars; invalidates sessions).

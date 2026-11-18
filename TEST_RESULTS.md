@@ -18,7 +18,7 @@ Branch `repair/baseline-20261117`. All commands run from the repo root.
 | Unit tests (TS) | `npm test` | 7/7 pass (node:test, request-ip.ts) |
 | Python compile | `python -m py_compile …` | exit 0 (main, config, database, security, routers, services) |
 | Unit tests (Py) | `backend\venv\Scripts\python.exe -m unittest discover backend/tests` | 5/5 pass (webhook signature helpers incl. replay rejection) |
-| Stripe verification path | self-test script | construct_event accepts valid, rejects invalid + wrong secret |
+| Stripe signature path | `backend/tests/test_signatures.py` (5/5) | manual verifier: valid accepted, invalid + wrong secret + replay rejected; SDK `construct_event` path in `main.py` verified by code review only (not unit-tested) |
 | FastAPI import | `import main` (stubbed AI keys, process-only) | 9 routes registered |
 
 ## Not yet verified at runtime (requires running services)
