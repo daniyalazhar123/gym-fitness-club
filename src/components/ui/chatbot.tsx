@@ -181,7 +181,7 @@ export function Chatbot() {
       <motion.button
         onClick={() => setIsOpen((prev) => !prev)}
         className={cn(
-          'fixed bottom-6 right-6 z-[var(--z-toast)] w-14 h-14 rounded-full flex items-center justify-center shadow-[var(--shadow-xl)] transition-colors focus-ring',
+          'fixed bottom-6 right-4 sm:right-6 z-50 [html[data-cookie-banner=open]_&]:bottom-[var(--cookie-banner-offset,296px)] w-14 h-14 rounded-full flex items-center justify-center shadow-[var(--shadow-xl)] transition-all focus-ring',
           isOpen
             ? 'bg-muted text-foreground border border-border'
             : 'bg-primary text-primary-foreground hover-glow-primary'
@@ -238,7 +238,7 @@ export function Chatbot() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.95 }}
             transition={{ duration: 0.2, ease: [0.25, 0.46, 0.45, 0.94] }}
-            className="fixed bottom-24 right-6 z-[var(--z-toast)] w-[min(400px,calc(100vw-48px))] h-[min(560px,calc(100vh-160px))] flex flex-col glass-card metallic-border-subtle rounded-[var(--radius-card)] overflow-hidden shadow-[var(--shadow-2xl)]"
+            className="fixed bottom-24 right-4 sm:right-6 z-50 [html[data-cookie-banner=open]_&]:bottom-[calc(var(--cookie-banner-offset,296px)+72px)] w-[min(400px,calc(100vw-32px))] h-[min(560px,calc(100vh-160px))] flex flex-col glass-card metallic-border-subtle rounded-[var(--radius-card)] overflow-hidden shadow-[var(--shadow-2xl)]"
             role="dialog"
             aria-label="Chat assistant"
           >

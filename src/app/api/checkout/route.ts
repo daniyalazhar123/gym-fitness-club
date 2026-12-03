@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 import { auth } from '@/lib/auth';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { getClientIp } from '@/lib/request-ip';
+import { formatSafeError } from '@/lib/pii';
 import Stripe from 'stripe';
 
 export const runtime = 'nodejs';
@@ -11,6 +13,18 @@ const MONTHLY_PRICE_MAP: Record<string, string | undefined> = {
   performance: process.env.STRIPE_PRICE_ID_PERFORMANCE,
   elite: process.env.STRIPE_PRICE_ID_ELITE,
 };
+
+const checkoutSchema = z.object({
+  plan: z.enum(['essential', 'performance', 'elite'], {
+    message: 'Invalid plan selected',
+  }),
+  billing: z
+    .string()
+    .optional()
+    .refine((val) => val === undefined || val === 'monthly', {
+      message: 'Annual billing is not available yet. Please choose monthly billing.',
+    }),
+});
 
 let _stripe: Stripe | null = null;
 
@@ -39,7 +53,7 @@ function getSiteUrl(): string {
 export async function POST(request: NextRequest) {
   const ip = getClientIp(request);
 
-  const result = await checkRateLimit(ip, 'checkout', 10, 60_000);
+  const result = await checkRateLimit(ip, 'checkout', 5, 60_000);
   if (!result.allowed) {
     return NextResponse.json(
       { error: 'Too many checkout requests. Please try again later.' },
@@ -59,30 +73,22 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    let body: unknown;
+    let rawBody: unknown;
     try {
-      body = await request.json();
+      rawBody = await request.json();
     } catch {
       return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
     }
 
-    if (!body || typeof body !== 'object') {
-      return NextResponse.json({ error: 'Invalid request' }, { status: 400 });
-    }
-
-    const { plan, billing } = body as { plan?: unknown; billing?: unknown };
-
-    if (billing !== undefined && billing !== 'monthly') {
+    const parsed = checkoutSchema.safeParse(rawBody);
+    if (!parsed.success) {
       return NextResponse.json(
-        { error: 'Annual billing is not available yet. Please choose monthly billing.' },
+        { error: parsed.error.issues[0]?.message || 'Invalid checkout request' },
         { status: 400 },
       );
     }
 
-    if (typeof plan !== 'string' || !Object.hasOwn(MONTHLY_PRICE_MAP, plan)) {
-      return NextResponse.json({ error: 'Invalid plan selected' }, { status: 400 });
-    }
-
+    const { plan } = parsed.data;
     const priceId = MONTHLY_PRICE_MAP[plan];
     if (!priceId) {
       return NextResponse.json(
@@ -120,8 +126,8 @@ export async function POST(request: NextRequest) {
       url: checkoutSession.url,
       sessionId: checkoutSession.id,
     });
-  } catch {
-    console.error('[CHECKOUT] Failed to create checkout session');
+  } catch (error) {
+    console.error('[CHECKOUT] Failed to create checkout session:', formatSafeError(error));
     return NextResponse.json(
       { error: 'Failed to create checkout session' },
       { status: 500 },
@@ -129,6 +135,17 @@ export async function POST(request: NextRequest) {
   }
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const ip = getClientIp(request);
+  const rl = await checkRateLimit(ip, 'checkout:get', 5, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: 'Too many requests. Please try again later.' },
+      {
+        status: rl.unavailable ? 503 : 429,
+        headers: { 'Retry-After': String(Math.ceil(rl.resetMs / 1000)) },
+      },
+    );
+  }
   return NextResponse.json({ active: true });
 }

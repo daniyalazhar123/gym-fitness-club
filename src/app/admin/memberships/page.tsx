@@ -8,13 +8,14 @@ import { Badge } from '@/components/ui/badge';
 
 interface Membership {
   id: string;
-  user_id: string;
+  user_id: string | null;
+  email?: string | null;
   plan: string;
   status: string;
   billing_cycle: string;
   price_cents: number;
   start_date: string;
-  end_date: string;
+  end_date: string | null;
   next_billing_date: string | null;
   payment_method: string | null;
   payment_last_four: string | null;
@@ -45,6 +46,8 @@ const planColors: Record<string, string> = {
 
 const statusColors: Record<string, string> = {
   active: 'bg-green-500/20 text-green-400 border-green-500/30',
+  past_due: 'bg-orange-500/20 text-orange-400 border-orange-500/30',
+  unpaid: 'bg-red-500/20 text-red-400 border-red-500/30',
   inactive: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
   expired: 'bg-red-500/20 text-red-400 border-red-500/30',
   cancelled: 'bg-gray-500/20 text-gray-400 border-gray-500/30',
@@ -146,7 +149,11 @@ export default function AdminMembershipsPage() {
                     <tr key={m.id} className="border-b border-border/50 hover:bg-muted/30">
                       <td className="py-3 px-4">
                         <Text variant="body" className="font-mono text-xs">
-                          {m.user_id.length > 16 ? `${m.user_id.slice(0, 16)}...` : m.user_id}
+                          {m.user_id
+                            ? m.user_id.length > 16
+                              ? `${m.user_id.slice(0, 16)}...`
+                              : m.user_id
+                            : m.email || 'Unlinked'}
                         </Text>
                       </td>
                       <td className="py-3 px-4">

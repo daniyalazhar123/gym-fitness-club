@@ -17,9 +17,8 @@ async def get_pool() -> asyncpg.Pool:
             min_size=2,
             max_size=10,
             command_timeout=30,
+            init=register_vector,
         )
-        async with _pool.acquire() as conn:
-            await register_vector(conn)
     return _pool
 
 
@@ -37,11 +36,24 @@ async def init_db():
                 created_at TIMESTAMPTZ DEFAULT NOW()
             )
         """)
-        # Index for tenant-scoped vector search
+        # Upgrade any pre-existing non-HNSW vector index so empty/small tables
+        # use HNSW safely without requiring pre-populated centroids.
+        await conn.execute("""
+            DO $$
+            BEGIN
+                IF EXISTS (
+                    SELECT 1 FROM pg_indexes
+                    WHERE schemaname = 'public'
+                      AND indexname = 'idx_documents_tenant_embedding'
+                      AND indexdef NOT ILIKE '%hnsw%'
+                ) THEN
+                    DROP INDEX public.idx_documents_tenant_embedding;
+                END IF;
+            END $$;
+        """)
         await conn.execute("""
             CREATE INDEX IF NOT EXISTS idx_documents_tenant_embedding
-            ON documents USING ivfflat (embedding vector_cosine_ops)
-            WITH (lists = 10)
+            ON documents USING hnsw (embedding vector_cosine_ops)
         """)
         await conn.execute("""
             CREATE INDEX IF NOT EXISTS idx_documents_tenant_slug

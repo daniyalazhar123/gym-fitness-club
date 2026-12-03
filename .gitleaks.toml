@@ -1,0 +1,19 @@
+title = "AURA FITNESS Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Mirror .gitignore exclusions for --no-git filesystem scans (build caches, vendor dirs, local IDE dirs, and gitignored local .env files; .env.example files remain scanned)"
+paths = [
+  '''(^|[\\/])node_modules([\\/]|$)''',
+  '''(^|[\\/])\.next([\\/]|$)''',
+  '''(^|[\\/])\.git([\\/]|$)''',
+  '''(^|[\\/])backend[\\/]venv([\\/]|$)''',
+  '''(^|[\\/])__pycache__([\\/]|$)''',
+  '''(^|[\\/])\.claude([\\/]|$)''',
+  '''(^|[\\/])\.opencode([\\/]|$)''',
+  '''(^|[\\/])\.freebuff([\\/]|$)''',
+  '''^\.env$''',
+  '''^backend[\\/]\.env$''',
+]

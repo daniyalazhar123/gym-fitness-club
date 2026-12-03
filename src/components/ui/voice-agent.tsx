@@ -126,7 +126,7 @@ export function VoiceAgent() {
   const isError = connectionState === 'error';
 
   return (
-    <div className="fixed bottom-6 left-6 z-[var(--z-toast)] flex flex-col items-start gap-3">
+    <div className="fixed bottom-6 left-4 sm:left-6 z-30 [html[data-cookie-banner=open]_&]:bottom-[var(--cookie-banner-offset,296px)] flex flex-col items-start gap-3 transition-all">
       <AnimatePresence>
         {(isActive || isError) && (
           <motion.div

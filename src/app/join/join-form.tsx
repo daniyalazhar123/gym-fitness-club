@@ -16,31 +16,28 @@ export default function JoinForm() {
   const searchParams = useSearchParams();
   const planParam = searchParams.get('plan');
   const validPlanIds = config.membership.tiers.map((t) => t.id);
-  const initialPlan = planParam && validPlanIds.includes(planParam) ? planParam : undefined;
+  const initialPlan = planParam && validPlanIds.includes(planParam) ? planParam : 'performance';
 
   const [currentStep, setCurrentStep] = useState(0);
-  const [formData, setFormData] = useState<Record<string, string>>(() => {
-    const initial: Record<string, string> = {};
-    if (initialPlan) initial.plan = initialPlan;
-    return initial;
-  });
+  const [formData, setFormData] = useState<Record<string, string>>(() => ({
+    plan: initialPlan,
+    billing: 'monthly',
+  }));
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const steps = config.join.steps;
 
   const handleInputChange = (name: string, value: string) => {
-    setFormData(prev => ({ ...prev, [name]: value }));
+    setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
-    // Annual billing is not supported by checkout yet — the toggle is
-    // disabled, but guard against stale/invalid values here too.
-    if (formData.billing === 'annual') {
-      setError('Annual billing is not available yet. Please choose monthly billing.');
+    if (steps[currentStep].id === 'plan' && (!formData.plan || !validPlanIds.includes(formData.plan))) {
+      setError('Please select a membership plan to continue.');
       return;
     }
 
@@ -57,10 +54,8 @@ export default function JoinForm() {
         });
         const data = await response.json();
         if (data.url) {
-          // Redirect to real Stripe Checkout
           window.location.href = data.url;
         } else {
-          // Keep the user's input — never wipe the form on failure.
           setError(data.error || 'Checkout failed. Please try again.');
           setIsSubmitting(false);
         }
@@ -71,10 +66,6 @@ export default function JoinForm() {
         setIsSubmitting(false);
       }
     } else {
-      // Leaving the "Your Information" step: persist what the member typed
-      // (name, email, phone, dob, emergency contact, goals) as a lead so the
-      // data is never silently discarded. A transient lead-capture failure
-      // does not block checkout; validation errors are shown inline.
       if (steps[currentStep].id === 'personal') {
         try {
           const leadResponse = await fetch('/api/membership', {
@@ -102,29 +93,27 @@ export default function JoinForm() {
               setError(leadData.error || 'Please review your information and try again.');
               return;
             }
-            // 429/5xx: do not block checkout progress; the lead can be
-            // re-captured after payment via the webhook data.
             console.error('[JOIN] Lead capture failed with status', leadResponse.status);
           }
         } catch {
           console.error('[JOIN] Lead capture network error — continuing');
         }
       }
-      setCurrentStep(prev => prev + 1);
+      setCurrentStep((prev) => prev + 1);
     }
   };
 
   const goBack = () => {
-    setCurrentStep(prev => Math.max(0, prev - 1));
+    setError(null);
+    setCurrentStep((prev) => Math.max(0, prev - 1));
   };
 
   const isFirstStep = currentStep === 0;
   const isLastStep = currentStep === steps.length - 1;
+  const isPlanStep = steps[currentStep].id === 'plan';
 
-  const selectedTier = config.membership.tiers.find(t => t.id === formData.plan);
-  const billingCycle = formData.billing || 'monthly';
-  const monthlyPrice = selectedTier ? (billingCycle === 'monthly' ? selectedTier.price.monthly : Math.round(selectedTier.price.annual / 12)) : 0;
-  const totalPrice = selectedTier ? (billingCycle === 'monthly' ? selectedTier.price.monthly : selectedTier.price.annual) : 0;
+  const selectedTier = config.membership.tiers.find((t) => t.id === formData.plan);
+  const monthlyPrice = selectedTier ? selectedTier.price.monthly : 0;
 
   return (
     <div className="min-h-screen">
@@ -144,7 +133,13 @@ export default function JoinForm() {
       <Section variant="default" padding="lg" aria-labelledby="progress-heading">
         <Reveal variant="up">
           <div className="max-w-2xl mx-auto">
-            <div className="flex items-start justify-between mb-10" role="progressbar" aria-valuenow={currentStep + 1} aria-valuemin={1} aria-valuemax={steps.length}>
+            <div
+              className="flex items-start justify-between mb-10"
+              role="progressbar"
+              aria-valuenow={currentStep + 1}
+              aria-valuemin={1}
+              aria-valuemax={steps.length}
+            >
               {steps.map((step, index) => (
                 <div key={step.id} className="relative flex flex-col items-center flex-1 min-w-0">
                   {index < steps.length - 1 && (
@@ -159,9 +154,11 @@ export default function JoinForm() {
                   <div
                     className={cn(
                       'relative z-10 w-12 h-12 rounded-full flex items-center justify-center font-display font-bold transition-all duration-300',
-                      index < currentStep ? 'bg-primary text-primary-foreground' :
-                      index === currentStep ? 'bg-primary text-primary-foreground ring-4 ring-primary/30' :
-                      'bg-muted text-muted-foreground'
+                      index < currentStep
+                        ? 'bg-primary text-primary-foreground'
+                        : index === currentStep
+                          ? 'bg-primary text-primary-foreground ring-4 ring-primary/30'
+                          : 'bg-muted text-muted-foreground'
                     )}
                   >
                     {index < currentStep ? (
@@ -183,7 +180,7 @@ export default function JoinForm() {
       </Section>
 
       <Section variant="default" padding="lg" aria-labelledby={`step-${steps[currentStep].id}`}>
-        <form onSubmit={handleSubmit} className="max-w-2xl mx-auto">
+        <form onSubmit={handleSubmit} className={cn('mx-auto', isPlanStep ? 'max-w-5xl' : 'max-w-2xl')}>
           {error && (
             <Reveal variant="up">
               <div
@@ -205,8 +202,9 @@ export default function JoinForm() {
               </div>
             </Reveal>
           )}
+
           <Reveal variant="up">
-            <div className="mb-8">
+            <div className={cn('mb-8', isPlanStep && 'text-center max-w-2xl mx-auto')}>
               <Heading id={`step-${steps[currentStep].id}`} level={2} className="mb-2">
                 {steps[currentStep].title}
               </Heading>
@@ -216,64 +214,185 @@ export default function JoinForm() {
             </div>
           </Reveal>
 
-          <Reveal variant="up">
-            <div className="space-y-6">
-              {steps[currentStep].fields.map((field) => (
-                <div key={field.name} className="space-y-1.5">
-                  <label htmlFor={field.name} className="field-label">
-                    {field.label} {field.required && <span className="text-primary ml-1" aria-hidden="true">*</span>}
-                  </label>
-                  {field.type === 'textarea' ? (
-                    <textarea
-                      id={field.name}
-                      name={field.name}
-                      value={formData[field.name] || ''}
-                      onChange={(e) => handleInputChange(field.name, e.target.value)}
-                      placeholder={field.placeholder}
-                      required={field.required}
-                      className="field-input"
-                    />
-                  ) : field.type === 'select' ? (
-                    <select
-                      id={field.name}
-                      name={field.name}
-                      value={formData[field.name] || ''}
-                      onChange={(e) => handleInputChange(field.name, e.target.value)}
-                      required={field.required}
-                      className="field-input"
-                    >
-                      <option value="" disabled>
-                        Select an option
-                      </option>
-                      {field.options?.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input
-                      type={field.type}
-                      id={field.name}
-                      name={field.name}
-                      value={formData[field.name] || ''}
-                      onChange={(e) => handleInputChange(field.name, e.target.value)}
-                      placeholder={field.placeholder}
-                      required={field.required}
-                      className="field-input"
-                    />
-                  )}
+          {isPlanStep ? (
+            <Reveal variant="up">
+              <StaggerContainer staggerDelay={0.1}>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-6 sm:gap-8" role="radiogroup" aria-label="Membership Plan">
+                  {config.membership.tiers.map((tier) => {
+                    const isSelected = formData.plan === tier.id;
+                    return (
+                      <StaggerItem key={tier.id}>
+                        <Card
+                          role="radio"
+                          aria-checked={isSelected}
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              handleInputChange('plan', tier.id);
+                            }
+                          }}
+                          className={cn(
+                            'h-full relative cursor-pointer transition-all glass-card metallic-border-subtle focus-ring',
+                            isSelected
+                              ? 'border-2 border-primary ring-2 ring-primary/30 shadow-[var(--shadow-card-glow-primary)]'
+                              : ''
+                          )}
+                          onClick={() => handleInputChange('plan', tier.id)}
+                        >
+                          {tier.popular && (
+                            <div className="absolute -top-3 left-1/2 -translate-x-1/2 z-10">
+                              <Badge variant="primary" size="sm" className="animate-pulse-glow-primary">
+                                Most Popular
+                              </Badge>
+                            </div>
+                          )}
+                          <CardHeader className="pb-4 border-b border-border/50">
+                            <Heading level={3} className="mb-1">
+                              {tier.name}
+                            </Heading>
+                            <Text variant="small" muted className="mb-4">
+                              {tier.tagline}
+                            </Text>
+                            <div className="flex items-baseline gap-1">
+                              <span className="font-display font-bold text-4xl md:text-5xl text-foreground">
+                                ${tier.price.monthly}
+                              </span>
+                              <span className="text-muted-foreground">/mo</span>
+                            </div>
+                            <Text variant="caption" muted>
+                              Billed monthly · Cancel anytime
+                            </Text>
+                          </CardHeader>
+                          <CardContent className="flex-1 flex flex-col pt-6">
+                            <ul className="space-y-3 mb-6 flex-1" role="list">
+                              {tier.features.slice(0, 5).map((feature) => (
+                                <li key={feature} className="flex items-start gap-3 text-sm">
+                                  <svg className="w-5 h-5 text-accent flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                                  </svg>
+                                  <span className="text-foreground">{feature}</span>
+                                </li>
+                              ))}
+                            </ul>
+                            <Button
+                              type="button"
+                              className="w-full mt-auto"
+                              variant={isSelected ? 'primary' : 'outline'}
+                              onClick={() => handleInputChange('plan', tier.id)}
+                            >
+                              {isSelected ? 'Selected' : `Choose ${tier.name}`}
+                            </Button>
+                          </CardContent>
+                        </Card>
+                      </StaggerItem>
+                    );
+                  })}
                 </div>
-              ))}
-            </div>
-          </Reveal>
+              </StaggerContainer>
+            </Reveal>
+          ) : isLastStep && selectedTier ? (
+            <Reveal variant="up">
+              <Card className="glass-card metallic-border-subtle">
+                <CardContent className="pt-6">
+                  <div className="flex items-center justify-between mb-4">
+                    <div>
+                      <Heading level={3} className="mb-1">
+                        {selectedTier.name}
+                      </Heading>
+                      <Text variant="small" muted>
+                        {selectedTier.tagline}
+                      </Text>
+                    </div>
+                    <div className="text-right">
+                      <div className="font-display font-bold text-2xl text-foreground">${monthlyPrice}</div>
+                      <Text variant="caption" muted>
+                        /mo
+                      </Text>
+                    </div>
+                  </div>
+                  <div className="flex justify-between text-sm mb-4">
+                    <span className="text-muted-foreground">Billing Cycle</span>
+                    <span className="font-medium text-foreground">Monthly (Cancel anytime)</span>
+                  </div>
+                  <div className="flex justify-between text-sm mb-4">
+                    <span className="text-muted-foreground">Due Today</span>
+                    <span className="font-display font-bold text-lg text-foreground">${monthlyPrice}</span>
+                  </div>
+                  <div className="border-t border-border pt-4 flex justify-between font-medium">
+                    <span>Total</span>
+                    <span className="text-foreground">${monthlyPrice}/mo</span>
+                  </div>
+                </CardContent>
+              </Card>
+            </Reveal>
+          ) : (
+            <Reveal variant="up">
+              <div className="space-y-6">
+                {steps[currentStep].fields.map((field) => (
+                  <div key={field.name} className="space-y-1.5">
+                    <label htmlFor={field.name} className="field-label">
+                      {field.label}{' '}
+                      {field.required && (
+                        <span className="text-primary ml-1" aria-hidden="true">
+                          *
+                        </span>
+                      )}
+                    </label>
+                    {field.type === 'textarea' ? (
+                      <textarea
+                        id={field.name}
+                        name={field.name}
+                        value={formData[field.name] || ''}
+                        onChange={(e) => handleInputChange(field.name, e.target.value)}
+                        placeholder={field.placeholder}
+                        required={field.required}
+                        className="field-input"
+                      />
+                    ) : field.type === 'select' ? (
+                      <select
+                        id={field.name}
+                        name={field.name}
+                        value={formData[field.name] || ''}
+                        onChange={(e) => handleInputChange(field.name, e.target.value)}
+                        required={field.required}
+                        className="field-input"
+                      >
+                        <option value="" disabled>
+                          Select an option
+                        </option>
+                        {field.options?.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        type={field.type}
+                        id={field.name}
+                        name={field.name}
+                        value={formData[field.name] || ''}
+                        onChange={(e) => handleInputChange(field.name, e.target.value)}
+                        placeholder={field.placeholder}
+                        required={field.required}
+                        className="field-input"
+                      />
+                    )}
+                  </div>
+                ))}
+              </div>
+            </Reveal>
+          )}
 
           <Reveal variant="up">
             <div className="mt-8 flex flex-col sm:flex-row justify-between gap-4">
-              {!isFirstStep && (
+              {!isFirstStep ? (
                 <Button type="button" variant="outline" onClick={goBack}>
                   Back
                 </Button>
+              ) : (
+                <div className="hidden sm:block" />
               )}
               {isLastStep ? (
                 <Button type="submit" size="lg" className="w-full sm:w-auto" disabled={isSubmitting}>
@@ -301,143 +420,6 @@ export default function JoinForm() {
           </Reveal>
         </form>
       </Section>
-
-      {currentStep === 0 && (
-        <Section variant="muted" padding="lg" aria-labelledby="plans-heading">
-          <Reveal variant="up">
-            <div className="max-w-2xl mx-auto text-center mb-12">
-              <Heading id="plans-heading" level={2} className="mb-2">
-                Choose Your Plan
-              </Heading>
-              <Text variant="lead" muted>
-                Select the membership tier that fits your goals. You can change later.
-              </Text>
-            </div>
-          </Reveal>
-
-          <Reveal variant="up">
-            <div className="mb-8 max-w-2xl mx-auto">
-              <div className="glass-card metallic-border-subtle rounded-[var(--radius-button)] p-1 flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => handleInputChange('billing', 'monthly')}
-                  className={cn(
-                    'px-6 py-2 rounded-[var(--radius-badge)] text-sm font-medium transition-all duration-200 focus-ring',
-                    billingCycle === 'monthly'
-                      ? 'bg-primary text-primary-foreground shadow-[var(--shadow-sm)]'
-                      : 'text-muted-foreground hover:text-foreground'
-                  )}
-                  aria-pressed={billingCycle === 'monthly'}
-                >
-                  Monthly
-                </button>
-                {/* Annual billing is not wired to Stripe yet (no annual price
-                    configured). The toggle stays visible but disabled so the
-                    UI never promises something checkout cannot deliver. */}
-                <button
-                  type="button"
-                  disabled
-                  title="Annual billing is coming soon — monthly billing is available now."
-                  className="px-6 py-2 rounded-[var(--radius-badge)] text-sm font-medium text-muted-foreground/50 cursor-not-allowed"
-                  aria-disabled="true"
-                >
-                  Annual
-                  <span className="ml-2 text-xs font-bold">Coming soon</span>
-                </button>
-              </div>
-            </div>
-          </Reveal>
-
-          <Reveal variant="up">
-            <StaggerContainer staggerDelay={0.1}>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6 sm:gap-8">
-                {config.membership.tiers.map((tier) => (
-                  <StaggerItem key={tier.id}>
-                    <Card
-                      className={cn(
-                        'h-full relative cursor-pointer transition-all glass-card metallic-border-subtle',
-                        formData.plan === tier.id ? 'border-2 border-primary ring-2 ring-primary/30 shadow-[var(--shadow-card-glow-primary)]' : ''
-                      )}
-                      onClick={() => handleInputChange('plan', tier.id)}
-                    >
-                      {tier.popular && (
-                        <div className="absolute -top-3 left-1/2 -translate-x-1/2 z-10">
-                          <Badge variant="primary" size="sm" className="animate-pulse-glow-primary">
-                            Most Popular
-                          </Badge>
-                        </div>
-                      )}
-                      <CardHeader className="pb-4 border-b border-border/50">
-                        <Heading level={3} className="mb-1">{tier.name}</Heading>
-                        <Text variant="small" muted className="mb-4">{tier.tagline}</Text>
-                        <div className="flex items-baseline gap-1">
-                          <span className="font-display font-bold text-4xl md:text-5xl text-foreground">${tier.price.monthly}</span>
-                          <span className="text-muted-foreground">/mo</span>
-                        </div>
-                        <Text variant="caption" muted>{tier.price.annual > 0 && `Billed annually: $${tier.price.annual}/yr (Save 17%)`}</Text>
-                      </CardHeader>
-                      <CardContent className="flex-1 flex flex-col pt-6">
-                        <ul className="space-y-3 mb-6 flex-1" role="list">
-                          {tier.features.slice(0, 4).map((feature) => (
-                            <li key={feature} className="flex items-start gap-3 text-sm">
-                              <svg className="w-5 h-5 text-accent flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
-                              <span className="text-foreground">{feature}</span>
-                            </li>
-                          ))}
-                        </ul>
-                        <Button
-                          type="button"
-                          className="w-full mt-auto"
-                          variant={formData.plan === tier.id ? 'primary' : 'outline'}
-                          onClick={() => handleInputChange('plan', tier.id)}
-                        >
-                          {formData.plan === tier.id ? 'Selected' : tier.cta.label}
-                        </Button>
-                      </CardContent>
-                    </Card>
-                  </StaggerItem>
-                ))}
-              </div>
-            </StaggerContainer>
-          </Reveal>
-        </Section>
-      )}
-
-      {currentStep === steps.length - 1 && selectedTier && (
-        <Section variant="bordered" padding="lg" aria-labelledby="summary-heading">
-          <Reveal variant="up">
-            <div className="max-w-2xl mx-auto">
-              <Heading id="summary-heading" level={2} className="mb-6 text-center">Order Summary</Heading>
-              <Card className="glass-card metallic-border-subtle">
-                <CardContent className="pt-6">
-                  <div className="flex items-center justify-between mb-4">
-                    <div>
-                      <Heading level={3} className="mb-1">{selectedTier.name}</Heading>
-                      <Text variant="small" muted>{selectedTier.tagline}</Text>
-                    </div>
-                    <div className="text-right">
-                      <div className="font-display font-bold text-2xl text-foreground">${monthlyPrice}</div>
-                      <Text variant="caption" muted>{billingCycle === 'monthly' ? '/mo' : '/mo (billed annually)'}</Text>
-                    </div>
-                  </div>
-                  <div className="flex justify-between text-sm mb-4">
-                    <span className="text-muted-foreground">Billing Cycle</span>
-                    <span className="font-medium">{billingCycle === 'monthly' ? 'Monthly' : 'Annual (Save 17%)'}</span>
-                  </div>
-                  <div className="flex justify-between text-sm mb-4">
-                    <span className="text-muted-foreground">Total Today</span>
-                    <span className="font-display font-bold text-lg text-foreground">${totalPrice}</span>
-                  </div>
-                  <div className="border-t border-border pt-4 flex justify-between font-medium">
-                    <span>Total</span>
-                    <span className="text-foreground">${totalPrice}</span>
-                  </div>
-                </CardContent>
-              </Card>
-            </div>
-          </Reveal>
-        </Section>
-      )}
 
       <Section variant="bordered" padding="lg" aria-labelledby="benefits-heading">
         <Reveal variant="up">
@@ -470,7 +452,6 @@ export default function JoinForm() {
           </StaggerContainer>
         </Reveal>
       </Section>
-
     </div>
   );
 }

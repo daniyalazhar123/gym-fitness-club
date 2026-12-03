@@ -1,5 +1,6 @@
 import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { Pool } from 'pg';
+import { maskPii } from '@/lib/pii';
 
 // ─── Weak password blocklist (server-side) ───
 const WEAK_PASSWORDS = new Set([
@@ -56,6 +57,11 @@ function getPool(): Pool {
 
 function buildAuthConfig(): BetterAuthOptions {
   const hasResend = !!process.env.RESEND_API_KEY;
+  if (!hasResend) {
+    console.warn(
+      '[AUTH] RESEND_API_KEY is missing — keeping requireEmailVerification: true. Verification and password-reset emails will not be delivered until RESEND_API_KEY is configured.',
+    );
+  }
 
   const baseConfig: BetterAuthOptions = {
     database: getPool(),
@@ -71,10 +77,10 @@ function buildAuthConfig(): BetterAuthOptions {
     },
     emailAndPassword: {
       enabled: true,
-      requireEmailVerification: hasResend,
+      requireEmailVerification: true,
       minPasswordLength: 12,
       maxPasswordLength: 128,
-      autoSignIn: true,
+      autoSignIn: false,
       revokeSessionsOnPasswordReset: true,
       resetPasswordTokenExpiresIn: 3600,
       password: {
@@ -90,6 +96,43 @@ function buildAuthConfig(): BetterAuthOptions {
           const { verifyPassword } = await import('better-auth/crypto');
           return verifyPassword({ hash, password });
         },
+      },
+      sendResetPassword: async ({ user, url }: { user: { email: string }; url: string }) => {
+        if (!process.env.RESEND_API_KEY) {
+          console.warn(
+            `[AUTH] Password reset email skipped for ${maskPii(user.email)} — RESEND_API_KEY not configured`,
+          );
+          return;
+        }
+        const { Resend } = await import('resend');
+        const resend = new Resend(process.env.RESEND_API_KEY);
+        await resend.emails.send({
+          from: process.env.EMAIL_FROM || 'noreply@aura-fitness.com',
+          to: user.email,
+          subject: 'Reset your AURA FITNESS password',
+          text: `You requested a password reset. Click the link to reset: ${url}\n\nThis link expires in 1 hour. If you didn't request this, ignore this email.`,
+        });
+      },
+    },
+    emailVerification: {
+      sendOnSignUp: true,
+      expiresIn: 3600,
+      autoSignInAfterVerification: true,
+      sendVerificationEmail: async ({ user, url }: { user: { email: string }; url: string }) => {
+        if (!process.env.RESEND_API_KEY) {
+          console.warn(
+            `[AUTH] Verification email skipped for ${maskPii(user.email)} — RESEND_API_KEY not configured`,
+          );
+          return;
+        }
+        const { Resend } = await import('resend');
+        const resend = new Resend(process.env.RESEND_API_KEY);
+        await resend.emails.send({
+          from: process.env.EMAIL_FROM || 'noreply@aura-fitness.com',
+          to: user.email,
+          subject: 'Verify your AURA FITNESS account',
+          text: `Welcome to AURA FITNESS! Click the link to verify your email: ${url}\n\nThis link expires in 1 hour.`,
+        });
       },
     },
     session: {
@@ -113,35 +156,6 @@ function buildAuthConfig(): BetterAuthOptions {
       ...(process.env.NEXT_PUBLIC_SITE_URL ? [process.env.NEXT_PUBLIC_SITE_URL] : []),
     ],
   };
-
-  // Conditionally add email verification and reset password when Resend is configured
-  if (hasResend) {
-    baseConfig.emailVerification = {
-      sendOnSignUp: true,
-      expiresIn: 3600,
-      autoSignInAfterVerification: true,
-      sendVerificationEmail: async ({ user, url }: { user: { email: string }; url: string }) => {
-        const { Resend } = await import('resend');
-        const resend = new Resend(process.env.RESEND_API_KEY!);
-        await resend.emails.send({
-          from: process.env.EMAIL_FROM || 'noreply@aura-fitness.com',
-          to: user.email,
-          subject: 'Verify your AURA FITNESS account',
-          text: `Welcome to AURA FITNESS! Click the link to verify your email: ${url}\n\nThis link expires in 1 hour.`,
-        });
-      },
-    };
-    baseConfig.emailAndPassword!.sendResetPassword = async ({ user, url }: { user: { email: string }; url: string }) => {
-      const { Resend } = await import('resend');
-      const resend = new Resend(process.env.RESEND_API_KEY!);
-      await resend.emails.send({
-        from: process.env.EMAIL_FROM || 'noreply@aura-fitness.com',
-        to: user.email,
-        subject: 'Reset your AURA FITNESS password',
-        text: `You requested a password reset. Click the link to reset: ${url}\n\nThis link expires in 1 hour. If you didn't request this, ignore this email.`,
-      });
-    };
-  }
 
   return baseConfig;
 }
@@ -174,9 +188,17 @@ authProxy.api = new Proxy({} as any, {
     return (getAuth() as any).api[prop as string];
   },
 });
-authProxy.handler = new Proxy({} as any, {
+// FIX: handler must be a CALLABLE function, not a plain object.
+// toNextJsHandler() calls auth.handler(request) internally.
+const handlerFn = (...args: any[]) => {
+  return (getAuth() as any).handler(...args);
+};
+authProxy.handler = new Proxy(handlerFn, {
   get(_t, prop) {
     return (getAuth() as any).handler[prop as string];
+  },
+  apply(_t, _thisArg, args) {
+    return (getAuth() as any).handler(...args);
   },
 });
 // Surface any other top-level properties better-auth exposes (e.g. $Infer, options).

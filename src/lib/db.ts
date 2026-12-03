@@ -1,4 +1,4 @@
-import { neon, NeonQueryFunction } from '@neondatabase/serverless';
+import { neon, type NeonQueryFunction } from '@neondatabase/serverless';
 
 // Lazy initialization — avoids crashing during build when env vars aren't available
 let _sql: NeonQueryFunction<boolean, boolean> | null = null;
@@ -262,7 +262,30 @@ export async function ensureSchema() {
     CREATE INDEX IF NOT EXISTS memberships_status_idx ON memberships (status)
   `;
   await db`
-    CREATE INDEX IF NOT EXISTS memberships_stripe_sub_id_idx ON memberships (stripe_subscription_id)
+    DO $$
+    BEGIN
+      IF EXISTS (
+        SELECT 1 FROM pg_indexes
+        WHERE schemaname = 'public'
+          AND indexname = 'memberships_stripe_sub_id_idx'
+          AND indexdef NOT ILIKE 'CREATE UNIQUE INDEX%'
+      ) THEN
+        DROP INDEX public.memberships_stripe_sub_id_idx;
+      END IF;
+    END $$;
+  `;
+  await db`
+    CREATE UNIQUE INDEX IF NOT EXISTS memberships_stripe_sub_id_idx ON memberships (stripe_subscription_id)
+  `;
+
+  // Stripe webhook idempotency table (at-least-once delivery protection)
+  await db`
+    CREATE TABLE IF NOT EXISTS stripe_webhook_events (
+      event_id TEXT PRIMARY KEY,
+      event_type TEXT NOT NULL,
+      received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      processed_at TIMESTAMPTZ
+    )
   `;
 
   // Better Auth creates the "user" table; add the role column when present.
@@ -450,17 +473,48 @@ export async function insertBooking(booking: Omit<Booking, 'id' | 'created_at'>)
   return (rows as unknown as Booking[])[0];
 }
 
-export async function getBookingsByUser(userId: string, email?: string, limit = 50): Promise<Booking[]> {
+export async function getBookingsByUser(
+  userId: string,
+  options?: { email?: string; emailVerified?: boolean },
+  limit = 50,
+): Promise<Booking[]> {
   const db = getSql();
+  // SECURITY (Rule 12): Never match guest_email unless email ownership is
+  // cryptographically verified AND the guest booking has no owner user_id.
+  if (options?.email && options.emailVerified === true) {
+    const verifiedEmail = options.email.trim().toLowerCase();
+    const rows = await db`
+      SELECT id, user_id, guest_email, class_id, class_name, class_date, class_time, trainer, location, status, created_at::text AS created_at
+      FROM bookings
+      WHERE user_id = ${userId}
+         OR (user_id IS NULL AND lower(guest_email) = ${verifiedEmail})
+      ORDER BY created_at DESC
+      LIMIT ${limit}
+    `;
+    return rows as Booking[];
+  }
+
   const rows = await db`
     SELECT id, user_id, guest_email, class_id, class_name, class_date, class_time, trainer, location, status, created_at::text AS created_at
     FROM bookings
     WHERE user_id = ${userId}
-       OR (${email ?? null}::text IS NOT NULL AND guest_email = ${email ?? null}::text)
     ORDER BY created_at DESC
     LIMIT ${limit}
   `;
   return rows as Booking[];
+}
+
+export async function cancelBookingForUser(bookingId: string, userId: string): Promise<Booking | null> {
+  const db = getSql();
+  const rows = (await db`
+    UPDATE bookings
+    SET status = 'cancelled'
+    WHERE id = ${bookingId}::uuid AND user_id = ${userId} AND status = 'confirmed'
+    RETURNING id, user_id, guest_email, class_id, class_name,
+              class_date::text AS class_date, class_time::text AS class_time,
+              trainer, location, status, created_at::text AS created_at
+  `) as unknown as Booking[];
+  return rows[0] ?? null;
 }
 
 export async function getBookingCountForClass(class_id: string, date: string): Promise<number> {
@@ -531,52 +585,6 @@ export async function getMembershipByUserId(userId: string): Promise<Membership 
   return rows[0] as Membership;
 }
 
-export async function createMembership(
-  userId: string,
-  plan: MembershipPlan,
-  billingCycle: BillingCycle,
-  paymentMethod?: string,
-  paymentLastFour?: string
-): Promise<Membership> {
-  const db = getSql();
-  const priceCents = getMembershipPrice(plan, billingCycle);
-  const startDate = new Date().toISOString().split('T')[0];
-  const endDate = new Date(Date.now() + (billingCycle === 'annual' ? 365 : 30) * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-  const nextBillingDate = billingCycle === 'monthly'
-    ? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
-    : null;
-
-  const rows = (await db`
-    INSERT INTO memberships (
-      user_id, plan, status, billing_cycle, price_cents,
-      start_date, end_date, next_billing_date,
-      payment_method, payment_last_four
-    )
-    VALUES (
-      ${userId}, ${plan}, 'active', ${billingCycle}, ${priceCents},
-      ${startDate}, ${endDate}, ${nextBillingDate},
-      ${paymentMethod ?? null}, ${paymentLastFour ?? null}
-    )
-    ON CONFLICT (user_id) DO UPDATE SET
-      plan = EXCLUDED.plan,
-      status = 'active',
-      billing_cycle = EXCLUDED.billing_cycle,
-      price_cents = EXCLUDED.price_cents,
-      start_date = EXCLUDED.start_date,
-      end_date = EXCLUDED.end_date,
-      next_billing_date = EXCLUDED.next_billing_date,
-      payment_method = EXCLUDED.payment_method,
-      payment_last_four = EXCLUDED.payment_last_four,
-      updated_at = NOW()
-    RETURNING id, user_id, plan, status, billing_cycle, price_cents,
-              start_date::text AS start_date, end_date::text AS end_date,
-              next_billing_date::text AS next_billing_date,
-              payment_method, payment_last_four,
-              created_at::text AS created_at, updated_at::text AS updated_at
-  `) as any;
-  return rows[0] as Membership;
-}
-
 export async function updateMembershipStatus(
   userId: string,
   status: MembershipStatus
@@ -616,6 +624,45 @@ export async function getAllMemberships(limit = 100): Promise<Membership[]> {
 
 // ─── Stripe Webhook Helpers ───
 
+export async function claimStripeWebhookEvent(
+  eventId: string,
+  eventType: string,
+): Promise<boolean> {
+  const db = getSql();
+  const rows = (await db`
+    INSERT INTO stripe_webhook_events (event_id, event_type, processed_at)
+    VALUES (${eventId}, ${eventType}, NOW())
+    ON CONFLICT (event_id) DO NOTHING
+    RETURNING event_id
+  `) as unknown as { event_id: string }[];
+  return rows.length > 0;
+}
+
+export async function releaseStripeWebhookEvent(eventId: string): Promise<void> {
+  const db = getSql();
+  await db`
+    DELETE FROM stripe_webhook_events WHERE event_id = ${eventId}
+  `;
+}
+
+export async function cancelMembershipBySubscriptionId(subscriptionId: string): Promise<void> {
+  const db = getSql();
+  await db`
+    UPDATE memberships
+    SET status = 'cancelled', updated_at = NOW()
+    WHERE stripe_subscription_id = ${subscriptionId}
+  `;
+}
+
+export async function markMembershipPastDueBySubscriptionId(subscriptionId: string): Promise<void> {
+  const db = getSql();
+  await db`
+    UPDATE memberships
+    SET status = 'past_due', updated_at = NOW()
+    WHERE stripe_subscription_id = ${subscriptionId}
+  `;
+}
+
 export async function upsertMembershipFromStripeCustomer(customerId: string, email: string): Promise<void> {
   const db = getSql();
   await db`
@@ -628,11 +675,12 @@ export async function upsertMembershipFromStripeCustomer(customerId: string, ema
 export async function upsertMembershipFromSubscription(
   subscriptionId: string,
   data: {
+    user_id?: string | null;
     customer_id: string | null;
     email: string | null;
     plan: MembershipPlan;
-    status: string;
-    billing_cycle: 'monthly' | 'annual';
+    status: MembershipStatus;
+    billing_cycle: BillingCycle;
     current_period_end: string | null;
     price_cents: number;
     start_date: string;
@@ -643,9 +691,51 @@ export async function upsertMembershipFromSubscription(
 ): Promise<Membership | null> {
   const db = getSql();
 
+  // Prevent UniqueViolationError on memberships_user_id_key when an existing
+  // user cancels and later re-subscribes with a brand-new subscription ID.
+  if (data.user_id) {
+    const existingByUser = (await db`
+      SELECT * FROM memberships WHERE user_id = ${data.user_id} LIMIT 1
+    `) as any;
+    if (existingByUser && existingByUser.length > 0) {
+      const row = existingByUser[0];
+      await db`
+        DELETE FROM memberships
+        WHERE stripe_subscription_id = ${subscriptionId}
+          AND id <> ${row.id}::uuid
+          AND user_id IS NULL
+      `;
+      const result = (await db`
+        UPDATE memberships
+        SET
+          email = ${data.email ?? row.email},
+          stripe_customer_id = ${data.customer_id ?? row.stripe_customer_id},
+          stripe_subscription_id = ${subscriptionId},
+          plan = ${data.plan},
+          status = ${data.status},
+          billing_cycle = ${data.billing_cycle},
+          current_period_end = ${data.current_period_end},
+          price_cents = ${data.price_cents},
+          start_date = ${data.start_date},
+          end_date = ${data.end_date},
+          next_billing_date = ${data.next_billing_date},
+          payment_last_four = ${data.payment_last_four ?? row.payment_last_four},
+          updated_at = NOW()
+        WHERE user_id = ${data.user_id}
+        RETURNING id, user_id, email, stripe_customer_id, stripe_subscription_id,
+                  plan, status, billing_cycle, current_period_end,
+                  price_cents, start_date::text AS start_date, end_date::text AS end_date,
+                  next_billing_date::text AS next_billing_date,
+                  payment_method, payment_last_four,
+                  created_at::text AS created_at, updated_at::text AS updated_at
+      `) as any;
+      return result[0] as Membership;
+    }
+  }
+
   // Find by Stripe subscription ID
   const existing = (await db`
-    SELECT * FROM memberships WHERE stripe_subscription_id = ${subscriptionId}
+    SELECT * FROM memberships WHERE stripe_subscription_id = ${subscriptionId} LIMIT 1
   `) as any;
 
   if (existing && existing.length > 0) {
@@ -653,6 +743,7 @@ export async function upsertMembershipFromSubscription(
     const result = (await db`
       UPDATE memberships
       SET
+        user_id = ${data.user_id ?? row.user_id},
         email = ${data.email ?? row.email},
         stripe_customer_id = ${data.customer_id ?? row.stripe_customer_id},
         plan = ${data.plan},
@@ -679,17 +770,31 @@ export async function upsertMembershipFromSubscription(
   // Create new membership from subscription
   const rows = (await db`
     INSERT INTO memberships (
-      email, stripe_customer_id, stripe_subscription_id,
+      user_id, email, stripe_customer_id, stripe_subscription_id,
       plan, status, billing_cycle, current_period_end,
       price_cents, start_date, end_date, next_billing_date,
       payment_last_four
     )
     VALUES (
-      ${data.email}, ${data.customer_id}, ${subscriptionId},
+      ${data.user_id ?? null}, ${data.email}, ${data.customer_id}, ${subscriptionId},
       ${data.plan}, ${data.status}, ${data.billing_cycle}, ${data.current_period_end},
       ${data.price_cents}, ${data.start_date}, ${data.end_date}, ${data.next_billing_date},
       ${data.payment_last_four}
     )
+    ON CONFLICT (stripe_subscription_id) DO UPDATE SET
+      user_id = COALESCE(EXCLUDED.user_id, memberships.user_id),
+      email = COALESCE(EXCLUDED.email, memberships.email),
+      stripe_customer_id = COALESCE(EXCLUDED.stripe_customer_id, memberships.stripe_customer_id),
+      plan = EXCLUDED.plan,
+      status = EXCLUDED.status,
+      billing_cycle = EXCLUDED.billing_cycle,
+      current_period_end = EXCLUDED.current_period_end,
+      price_cents = EXCLUDED.price_cents,
+      start_date = EXCLUDED.start_date,
+      end_date = EXCLUDED.end_date,
+      next_billing_date = EXCLUDED.next_billing_date,
+      payment_last_four = COALESCE(EXCLUDED.payment_last_four, memberships.payment_last_four),
+      updated_at = NOW()
     RETURNING id, user_id, email, stripe_customer_id, stripe_subscription_id,
               plan, status, billing_cycle, current_period_end,
               price_cents, start_date::text AS start_date, end_date::text AS end_date,
@@ -794,14 +899,26 @@ export async function completeAccountDeletion(userId: string): Promise<void> {
  * /api/account/delete) so a member is never deleted while still billed.
  * Audit rows are intentionally retained (system event log, user id only).
  */
-export async function deleteAccountData(userId: string, email: string): Promise<void> {
+export async function deleteAccountData(
+  userId: string,
+  options?: { email?: string | null; emailVerified?: boolean },
+): Promise<void> {
   const db = getSql();
+  const canDeleteEmailRecords = Boolean(
+    userId && options?.email && options.emailVerified === true,
+  );
+  const verifiedEmail = canDeleteEmailRecords ? options!.email!.trim() : null;
+
   await db.transaction((tx) => [
     tx`DELETE FROM bookings WHERE user_id = ${userId}`,
     tx`DELETE FROM booking_events WHERE user_id = ${userId}`,
     tx`DELETE FROM memberships WHERE user_id = ${userId}`,
-    tx`DELETE FROM newsletter_subscribers WHERE lower(email) = lower(${email})`,
-    tx`DELETE FROM leads WHERE lower(email) = lower(${email})`,
+    ...(verifiedEmail
+      ? [
+          tx`DELETE FROM newsletter_subscribers WHERE lower(email) = lower(${verifiedEmail})`,
+          tx`DELETE FROM leads WHERE lower(email) = lower(${verifiedEmail})`,
+        ]
+      : []),
     // Better-auth owned tables (sessions/accounts reference the user).
     tx`DELETE FROM session WHERE "userId" = ${userId}`,
     tx`DELETE FROM account WHERE "userId" = ${userId}`,

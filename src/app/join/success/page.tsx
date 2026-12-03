@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import { headers } from 'next/headers';
 import Stripe from 'stripe';
 import { auth } from '@/lib/auth';
+import { formatSafeError } from '@/lib/pii';
 import { Section } from '@/components/ui/section';
 import { Heading } from '@/components/ui/typography/heading';
 import { Text } from '@/components/ui/typography/text';
@@ -68,7 +69,7 @@ export default async function JoinSuccessPage({ searchParams }: Props) {
         }
       }
     } catch (error) {
-      console.error('[SUCCESS] Failed to verify session:', error);
+      console.error('[SUCCESS] Failed to verify session:', formatSafeError(error));
     }
   }
 

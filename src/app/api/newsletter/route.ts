@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { randomBytes } from 'crypto';
+import { z } from 'zod';
 import {
   insertNewsletterSubscriber,
   confirmNewsletterSubscriber,
@@ -8,14 +9,21 @@ import {
 } from '@/lib/db';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { getClientIp } from '@/lib/request-ip';
+import { formatSafeError } from '@/lib/pii';
 
-/**
- * DOUBLE OPT-IN: subscribing stores the address as `pending` and emails a
- * confirmation link. The address only becomes `confirmed` when the user
- * visits the link. Sending marketing email to unconfirmed addresses is not
- * allowed by this design, and every email carries a one-click unsubscribe
- * (CAN-SPAM / GDPR consent requirements).
- */
+const newsletterSubscribeSchema = z.object({
+  email: z
+    .string()
+    .trim()
+    .min(1, 'Valid email required')
+    .max(254, 'Valid email required')
+    .email('Invalid email address'),
+});
+
+const newsletterTokenQuerySchema = z.object({
+  token: z.string().trim().min(1, 'Invalid or missing token').max(128, 'Invalid or missing token'),
+  action: z.enum(['confirm', 'unsubscribe']).default('confirm'),
+});
 
 function getSiteUrl(): string {
   const configured = process.env.NEXT_PUBLIC_SITE_URL;
@@ -27,8 +35,6 @@ async function sendEmail(to: string, subject: string, html: string): Promise<boo
   const apiKey = process.env.RESEND_API_KEY;
   const from = process.env.EMAIL_FROM || 'AURA FITNESS <onboarding@resend.dev>';
   if (!apiKey) {
-    // Email delivery is optional in dev — the pending record still requires
-    // manual confirmation, so consent is never assumed.
     console.error('[NEWSLETTER] RESEND_API_KEY not configured — confirmation email not sent');
     return false;
   }
@@ -47,7 +53,7 @@ async function sendEmail(to: string, subject: string, html: string): Promise<boo
     }
     return true;
   } catch (error) {
-    console.error('[NEWSLETTER] Resend request error:', error);
+    console.error('[NEWSLETTER] Resend request error:', formatSafeError(error));
     return false;
   }
 }
@@ -58,43 +64,51 @@ export async function POST(request: NextRequest) {
   if (!result.allowed) {
     return NextResponse.json(
       { error: 'Too many requests. Please try again later.' },
-      { status: 429, headers: { 'Retry-After': String(Math.ceil(result.resetMs / 1000)) } },
+      {
+        status: result.unavailable ? 503 : 429,
+        headers: { 'Retry-After': String(Math.ceil(result.resetMs / 1000)) },
+      },
     );
   }
 
   try {
     const contentLength = request.headers.get('content-length');
-    if (contentLength && parseInt(contentLength) > 5000) {
+    if (contentLength && parseInt(contentLength, 10) > 5000) {
       return NextResponse.json({ error: 'Request too large' }, { status: 413 });
     }
 
-    const body = await request.json();
-    const { email } = body;
-
-    if (!email || typeof email !== 'string' || email.length > 254) {
-      return NextResponse.json({ error: 'Valid email required' }, { status: 400 });
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
     }
 
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(email)) {
-      return NextResponse.json({ error: 'Invalid email address' }, { status: 400 });
+    const parsed = newsletterSubscribeSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || 'Valid email required' },
+        { status: 400 },
+      );
     }
 
+    const normalizedEmail = parsed.data.email.toLowerCase();
     const confirmToken = randomBytes(32).toString('hex');
     await insertNewsletterSubscriber({
-      email: String(email).trim().toLowerCase(),
+      email: normalizedEmail,
       source: 'newsletter_form',
       ip_address: ip,
       confirm_token: confirmToken,
     });
 
     const siteUrl = getSiteUrl();
-    const confirmUrl = `${siteUrl}/api/newsletter/confirm?token=${confirmToken}`;
+    const confirmUrl = `${siteUrl}/api/newsletter?token=${confirmToken}`;
+    const unsubscribeUrl = `${siteUrl}/api/newsletter?token=${confirmToken}&action=unsubscribe`;
     if (siteUrl) {
       const delivered = await sendEmail(
-        String(email).trim().toLowerCase(),
+        normalizedEmail,
         'Confirm your AURA FITNESS newsletter subscription',
-        `<p>Hi,</p><p>Please confirm your newsletter subscription for AURA FITNESS by clicking the link below:</p><p><a href="${confirmUrl}">Confirm subscription</a></p><p>If you did not request this, you can safely ignore this email — the address will not be used.</p>`,
+        `<p>Hi,</p><p>Please confirm your newsletter subscription for AURA FITNESS by clicking the link below:</p><p><a href="${confirmUrl}">Confirm subscription</a></p><p>If you did not request this, you can safely ignore this email or <a href="${unsubscribeUrl}">unsubscribe</a>.</p>`,
       );
       if (!delivered) {
         await logAuditEvent({
@@ -119,7 +133,8 @@ export async function POST(request: NextRequest) {
       success: true,
       message: 'Almost done! Check your inbox for a confirmation link to finish subscribing.',
     });
-  } catch {
+  } catch (error) {
+    console.error('[NEWSLETTER] Subscribe failed:', formatSafeError(error));
     return NextResponse.json({ error: 'Failed to subscribe. Please try again.' }, { status: 500 });
   }
 }
@@ -127,13 +142,29 @@ export async function POST(request: NextRequest) {
 // ─── Confirmation + unsubscribe links (GET from email clicks) ───
 
 export async function GET(request: NextRequest) {
-  const { searchParams } = new URL(request.url);
-  const token = searchParams.get('token');
-  const action = searchParams.get('action') || 'confirm';
+  const ip = getClientIp(request);
+  const rl = await checkRateLimit(ip, 'newsletter:get', 5, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: 'Too many requests. Please try again later.' },
+      {
+        status: rl.unavailable ? 503 : 429,
+        headers: { 'Retry-After': String(Math.ceil(rl.resetMs / 1000)) },
+      },
+    );
+  }
 
-  if (!token || typeof token !== 'string' || token.length > 128) {
+  const { searchParams } = new URL(request.url);
+  const parsed = newsletterTokenQuerySchema.safeParse({
+    token: searchParams.get('token') ?? '',
+    action: searchParams.get('action') || 'confirm',
+  });
+
+  if (!parsed.success) {
     return NextResponse.json({ error: 'Invalid or missing token' }, { status: 400 });
   }
+
+  const { token, action } = parsed.data;
 
   try {
     if (action === 'unsubscribe') {
@@ -168,7 +199,8 @@ export async function GET(request: NextRequest) {
       success: true,
       message: 'Your subscription is confirmed. Welcome to AURA FITNESS!',
     });
-  } catch {
+  } catch (error) {
+    console.error('[NEWSLETTER] Confirmation handler failed:', formatSafeError(error));
     return NextResponse.json({ error: 'Failed to process request' }, { status: 500 });
   }
 }

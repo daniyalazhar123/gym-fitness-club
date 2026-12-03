@@ -1,24 +1,24 @@
 import os
 import time
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from contextlib import asynccontextmanager
-from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.util import get_remote_address
+from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from dotenv import load_dotenv
 from config import get_settings
 from database import get_pool, init_db
-from llm_check import validate_llm_model
+from llm_check import validate_cohere_key, validate_llm_model
 from routers import chat, ingest
 from security import (
     get_cors_origins,
     verify_omnidim_webhook,
     PIISafeFilter,
     mask_pii,
+    limiter,
 )
 
 # ─── Logging Setup with PII Protection ───
@@ -36,8 +36,6 @@ pii_filter = PIISafeFilter()
 for handler in logging.root.handlers:
     handler.addFilter(pii_filter)
 
-limiter = Limiter(key_func=get_remote_address)
-
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -48,11 +46,12 @@ async def lifespan(app: FastAPI):
         logger.critical("Database init failed: %s", mask_pii(str(e)))
         raise
     try:
-        # Fail fast on a misconfigured LLM_MODEL; transient catalog/network
-        # issues only warn inside validate_llm_model (fail-soft).
+        # Fail fast on invalid/revoked API keys (401) or invalid LLM_MODEL;
+        # genuine transient catalog/network blips only warn inside llm_check.
         await validate_llm_model()
+        await validate_cohere_key()
     except Exception as e:
-        logger.critical("LLM model validation failed: %s", str(e))
+        logger.critical("AI provider startup validation failed: %s", mask_pii(str(e)))
         raise
     yield
     logger.info("Application shutting down")
@@ -241,16 +240,36 @@ async def process_stripe_event(payload: dict):
                 logger.info("Stripe event %s already processed — skipping", event_id)
                 return
 
-        if event_type == "checkout.session.completed":
-            await handle_checkout_completed(conn, data)
-        elif event_type == "customer.subscription.updated":
-            await handle_subscription_updated(conn, data)
-        elif event_type == "customer.subscription.deleted":
-            await handle_subscription_deleted(conn, data)
-        elif event_type == "invoice.payment_failed":
-            await handle_invoice_payment_failed(conn, data)
-        else:
-            logger.info("Unhandled Stripe event type: %s", event_type)
+        try:
+            if event_type == "checkout.session.completed":
+                await handle_checkout_completed(conn, data)
+            elif event_type == "customer.subscription.updated":
+                await handle_subscription_updated(conn, data)
+            elif event_type == "customer.subscription.deleted":
+                await handle_subscription_deleted(conn, data)
+            elif event_type == "invoice.payment_failed":
+                await handle_invoice_payment_failed(conn, data)
+            else:
+                logger.info("Unhandled Stripe event type: %s", event_type)
+        except Exception:
+            if event_id:
+                await conn.execute(
+                    "DELETE FROM stripe_webhook_events WHERE event_id = $1",
+                    event_id,
+                )
+            raise
+
+
+def _normalize_plan(raw_plan: str | None) -> str:
+    if raw_plan in ("essential", "performance", "elite"):
+        return raw_plan
+    return "essential"
+
+
+def _normalize_billing_cycle(raw_cycle: str | None) -> str:
+    if raw_cycle in ("annual", "year", "yearly"):
+        return "annual"
+    return "monthly"
 
 
 async def handle_checkout_completed(conn, session: dict):
@@ -258,11 +277,11 @@ async def handle_checkout_completed(conn, session: dict):
     session_id = session.get("id")
     subscription_id = session.get("subscription")
     customer_id = session.get("customer")
-    client_reference_id = session.get("client_reference_id")
-    customer_email = session.get("customer_email") or session.get("customer_details", {}).get("email")
-    metadata = session.get("metadata", {})
-    plan = metadata.get("plan", "essential")
-    billing_cycle = metadata.get("billing_cycle", "monthly")
+    metadata = session.get("metadata") or {}
+    client_reference_id = session.get("client_reference_id") or metadata.get("user_id")
+    customer_email = session.get("customer_email") or (session.get("customer_details") or {}).get("email")
+    plan = _normalize_plan(metadata.get("plan"))
+    billing_cycle = _normalize_billing_cycle(metadata.get("billing_cycle"))
 
     logger.info("Processing checkout completed: session=%s, sub=%s", session_id, subscription_id)
 
@@ -284,12 +303,15 @@ async def handle_checkout_completed(conn, session: dict):
         logger.error("Failed to retrieve subscription %s: %s", subscription_id, mask_pii(str(e)))
         raise
 
+    sub_meta = subscription_dict.get("metadata") or {}
+    resolved_user_id = client_reference_id or sub_meta.get("user_id")
+
     await upsert_membership_from_subscription(
         conn,
         subscription_id=subscription_dict.get("id", subscription_id),
         customer_id=customer_id,
         email=customer_email,
-        user_id=client_reference_id,
+        user_id=resolved_user_id,
         plan=plan,
         billing_cycle=billing_cycle,
         subscription=subscription_dict,
@@ -304,14 +326,23 @@ async def handle_subscription_updated(conn, subscription: dict):
 
     logger.info("Processing subscription updated: %s", sub_id)
 
+    sub_meta = subscription.get("metadata") or {}
+    items_data = (subscription.get("items") or {}).get("data") or [{}]
+    first_item = items_data[0] if items_data else {}
+    price_obj = first_item.get("price") or {}
+    price_meta = price_obj.get("metadata") or {}
+    recurring = price_obj.get("recurring") or {}
+
     await upsert_membership_from_subscription(
         conn,
         subscription_id=sub_id,
         customer_id=subscription.get("customer"),
-        email=subscription.get("customer_email") or subscription.get("items", {}).get("data", [{}])[0].get("price", {}).get("metadata", {}).get("email"),
-        user_id=None,  # Don't overwrite existing user_id
-        plan=subscription.get("items", {}).get("data", [{}])[0].get("price", {}).get("metadata", {}).get("plan", "essential"),
-        billing_cycle=subscription.get("items", {}).get("data", [{}])[0].get("price", {}).get("recurring", {}).get("interval", "monthly"),
+        email=subscription.get("customer_email") or price_meta.get("email"),
+        user_id=sub_meta.get("user_id") or None,  # Preserve existing user_id if absent
+        plan=_normalize_plan(sub_meta.get("plan") or price_meta.get("plan")),
+        billing_cycle=_normalize_billing_cycle(
+            sub_meta.get("billing_cycle") or recurring.get("interval")
+        ),
         subscription=subscription,
     )
 
@@ -336,7 +367,10 @@ async def handle_subscription_deleted(conn, subscription: dict):
 
 async def handle_invoice_payment_failed(conn, invoice: dict):
     """Handle invoice.payment_failed - mark membership as past_due."""
-    subscription_id = invoice.get("subscription")
+    parent_sub = ((invoice.get("parent") or {}).get("subscription_details") or {}).get("subscription")
+    subscription_id = invoice.get("subscription") or parent_sub
+    if isinstance(subscription_id, dict):
+        subscription_id = subscription_id.get("id")
     if not subscription_id:
         return
 
@@ -363,12 +397,25 @@ async def upsert_membership_from_subscription(
     subscription: dict,
 ):
     """Insert or update membership from Stripe subscription object."""
-    # Extract subscription details
+    normalized_plan = _normalize_plan(plan)
+    normalized_cycle = _normalize_billing_cycle(billing_cycle)
+
+    # Extract subscription details (supporting both root and item-level period timestamps)
     status = subscription.get("status", "incomplete")
-    current_period_end = subscription.get("current_period_end")
-    price = subscription.get("items", {}).get("data", [{}])[0].get("price", {})
-    price_cents = price.get("unit_amount", 0)
-    recurring = price.get("recurring", {})
+    items_data = (subscription.get("items") or {}).get("data") or []
+    first_item = items_data[0] if items_data else {}
+    price = first_item.get("price") or {}
+    price_cents = int(price.get("unit_amount") or 0)
+
+    period_start_ts = (
+        subscription.get("current_period_start")
+        or first_item.get("current_period_start")
+        or int(time.time())
+    )
+    period_end_ts = (
+        subscription.get("current_period_end")
+        or first_item.get("current_period_end")
+    )
 
     # Map Stripe status to our status
     status_map = {
@@ -382,20 +429,77 @@ async def upsert_membership_from_subscription(
     }
     mapped_status = status_map.get(status, "inactive")
 
-    # Convert timestamps
-    start_date = datetime.fromtimestamp(subscription.get("current_period_start", 0)).strftime("%Y-%m-%d")
-    end_date = datetime.fromtimestamp(current_period_end).strftime("%Y-%m-%d") if current_period_end else None
-    next_billing_date = datetime.fromtimestamp(current_period_end).strftime("%Y-%m-%d") if current_period_end and billing_cycle == "monthly" else None
-    current_period_end_iso = datetime.fromtimestamp(current_period_end).isoformat() if current_period_end else None
+    # Convert timestamps to Python date / timezone-aware datetime for asyncpg
+    start_date = datetime.fromtimestamp(float(period_start_ts), tz=timezone.utc).date()
+    if period_end_ts:
+        current_period_end_dt = datetime.fromtimestamp(float(period_end_ts), tz=timezone.utc)
+        end_date = current_period_end_dt.date()
+        next_billing_date = end_date if normalized_cycle == "monthly" else None
+    else:
+        current_period_end_dt = None
+        end_date = None
+        next_billing_date = None
 
     # Get payment method last4 from default payment method
     payment_last_four = None
     if subscription.get("default_payment_method"):
         pm = subscription["default_payment_method"]
-        if isinstance(pm, dict) and pm.get("card", {}).get("last4"):
+        if isinstance(pm, dict) and (pm.get("card") or {}).get("last4"):
             payment_last_four = pm["card"]["last4"]
 
-    # Upsert membership
+    # Prevent UniqueViolationError on memberships_user_id_key when an existing
+    # user cancels and later re-subscribes with a new stripe_subscription_id.
+    if user_id:
+        existing_id = await conn.fetchval(
+            "SELECT id FROM memberships WHERE user_id = $1",
+            user_id,
+        )
+        if existing_id is not None:
+            await conn.execute(
+                """
+                DELETE FROM memberships
+                WHERE stripe_subscription_id = $1
+                  AND id <> $2
+                  AND user_id IS NULL
+                """,
+                subscription_id,
+                existing_id,
+            )
+            await conn.execute(
+                """
+                UPDATE memberships
+                SET email = COALESCE($2, email),
+                    stripe_customer_id = COALESCE($3, stripe_customer_id),
+                    stripe_subscription_id = $4,
+                    plan = $5,
+                    status = $6,
+                    billing_cycle = $7,
+                    current_period_end = $8,
+                    price_cents = $9,
+                    start_date = $10,
+                    end_date = $11,
+                    next_billing_date = $12,
+                    payment_last_four = COALESCE($13, payment_last_four),
+                    updated_at = NOW()
+                WHERE user_id = $1
+                """,
+                user_id,
+                email,
+                customer_id,
+                subscription_id,
+                normalized_plan,
+                mapped_status,
+                normalized_cycle,
+                current_period_end_dt,
+                price_cents,
+                start_date,
+                end_date,
+                next_billing_date,
+                payment_last_four,
+            )
+            return
+
+    # Insert new membership (or update by stripe_subscription_id if already present)
     await conn.execute(
         """
         INSERT INTO memberships (
@@ -424,10 +528,10 @@ async def upsert_membership_from_subscription(
         email,
         customer_id,
         subscription_id,
-        plan,
+        normalized_plan,
         mapped_status,
-        billing_cycle,
-        current_period_end_iso,
+        normalized_cycle,
+        current_period_end_dt,
         price_cents,
         start_date,
         end_date,

@@ -48,6 +48,8 @@ function StatIcon({ name }: { name: string }) {
 export default function AdminOverviewPage() {
   const [stats, setStats] = useState<Stats | null>(null);
   const [loading, setLoading] = useState(true);
+  const [healthStatus, setHealthStatus] = useState<'checking' | 'ok' | 'degraded' | 'unreachable'>('checking');
+  const [healthCheckedAt, setHealthCheckedAt] = useState<string | null>(null);
 
   useEffect(() => {
     fetch('/api/admin/stats')
@@ -57,6 +59,22 @@ export default function AdminOverviewPage() {
       })
       .catch(console.error)
       .finally(() => setLoading(false));
+
+    fetch('/api/health')
+      .then(async (r) => {
+        const data = await r.json().catch(() => ({}));
+        if (r.ok && data?.status === 'ok') {
+          setHealthStatus('ok');
+        } else {
+          setHealthStatus('degraded');
+        }
+        if (typeof data?.timestamp === 'string') {
+          setHealthCheckedAt(data.timestamp);
+        }
+      })
+      .catch(() => {
+        setHealthStatus('unreachable');
+      });
   }, []);
 
   return (
@@ -179,7 +197,7 @@ export default function AdminOverviewPage() {
         </div>
       </div>
 
-      {/* System Info */}
+      {/* System Info (Live Health Check) */}
       <Card>
         <CardHeader>
           <Heading level={3}>System Status</Heading>
@@ -187,17 +205,18 @@ export default function AdminOverviewPage() {
         <CardContent>
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <Text variant="body" muted>Database</Text>
-              <Badge variant="accent">Connected</Badge>
+              <Text variant="body" muted>Application &amp; Database (`/api/health`)</Text>
+              {healthStatus === 'checking' && <Badge variant="muted">Checking...</Badge>}
+              {healthStatus === 'ok' && <Badge variant="accent">Healthy</Badge>}
+              {healthStatus === 'degraded' && <Badge variant="warning">Degraded</Badge>}
+              {healthStatus === 'unreachable' && <Badge variant="destructive">Unreachable</Badge>}
             </div>
-            <div className="flex items-center justify-between">
-              <Text variant="body" muted>API Services</Text>
-              <Badge variant="accent">Operational</Badge>
-            </div>
-            <div className="flex items-center justify-between">
-              <Text variant="body" muted>RAG Knowledge Base</Text>
-              <Badge variant="accent">Indexed</Badge>
-            </div>
+            {healthCheckedAt && (
+              <div className="flex items-center justify-between">
+                <Text variant="body" muted>Last Verified</Text>
+                <Text variant="small" muted>{new Date(healthCheckedAt).toLocaleTimeString()}</Text>
+              </div>
+            )}
           </div>
         </CardContent>
       </Card>

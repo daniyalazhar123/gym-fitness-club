@@ -498,7 +498,7 @@ export const membershipConfig: MembershipConfig = {
     },
     {
       question: 'Is there a contract?',
-      answer: 'Month-to-month for monthly plans. Annual plans save ~17% and auto-renew unless cancelled 30 days prior.',
+      answer: 'No long-term contracts. All memberships are billed month-to-month and can be cancelled anytime.',
     },
     {
       question: 'What if I travel?',
@@ -510,7 +510,7 @@ export const membershipConfig: MembershipConfig = {
     },
     {
       question: 'What payment methods accepted?',
-      answer: 'Major credit/debit cards, ACH for annual. HSA/FSA eligible with provider letter.',
+      answer: 'Major credit and debit cards via secure Stripe checkout.',
     },
   ],
   guarantee: {
@@ -746,18 +746,8 @@ export const joinConfig: JoinConfig = {
     {
       id: 'plan',
       title: 'Select Plan',
-      description: 'Choose the membership tier that fits your goals.',
-      fields: [
-        { name: 'plan', label: 'Membership Plan', type: 'select', required: true, options: [
-          { value: 'essential', label: 'Essential — $79/mo' },
-          { value: 'performance', label: 'Performance — $149/mo (Popular)' },
-          { value: 'elite', label: 'Elite — $299/mo' },
-        ]},
-        { name: 'billing', label: 'Billing Cycle', type: 'select', required: true, options: [
-          { value: 'monthly', label: 'Monthly' },
-          { value: 'annual', label: 'Annual (coming soon)' },
-        ]},
-      ],
+      description: 'Choose your monthly membership tier. Cancel anytime.',
+      fields: [],
     },
     {
       id: 'personal',
@@ -818,15 +808,15 @@ export const joinConfig: JoinConfig = {
   faq: [
     {
       question: 'Do I need to sign a long-term contract?',
-      answer: 'No. Monthly plans are month-to-month. Annual plans offer savings but can be cancelled with 30 days notice.',
+      answer: 'No. All plans are month-to-month with no long-term commitment.',
     },
     {
-      question: 'Can I try before I commit?',
-      answer: 'Yes. We offer a complimentary 7-day trial pass. Schedule a tour and we\'ll activate it for you.',
+      question: 'Can I visit the club before joining?',
+      answer: 'Yes. Schedule a complimentary facility tour via our Contact page before starting your membership.',
     },
     {
       question: 'What\'s the cancellation policy?',
-      answer: 'Monthly: cancel anytime, effective end of billing period. Annual: 30-day notice, prorated refund for unused months.',
+      answer: 'Cancel anytime from your member dashboard, effective at the end of your current monthly billing period.',
     },
     {
       question: 'Is personal training included?',
@@ -845,7 +835,7 @@ export const newsletterConfig: NewsletterConfig = {
 
 export const seoConfig: SEOConfig = {
   title: 'Fitness Club — Premium Training, Expert Coaching, World-Class Facilities',
-  description: 'Experience fitness elevated. Expert coaching, science-backed programs, and premium facilities in San Francisco. Start your 7-day trial today.',
+  description: 'Experience fitness elevated. Expert coaching, science-backed programs, and premium facilities in San Francisco. Flexible monthly memberships.',
   ogImage: 'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?w=1200&q=80',
   twitterHandle: '@fitnessclub',
 };

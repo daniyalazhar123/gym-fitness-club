@@ -58,16 +58,32 @@ export function AdminShell({
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-background">
       <aside className="w-full md:w-64 md:min-h-screen border-b md:border-b-0 md:border-r border-border bg-card">
-        <div className="p-4 md:p-6 border-b border-border">
-          <Link href="/admin" className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center text-primary-foreground font-bold">
+        <div className="p-4 md:p-6 border-b border-border flex items-center justify-between gap-3">
+          <Link href="/admin" className="flex items-center gap-2 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center text-primary-foreground font-bold shrink-0">
               A
             </div>
-            <div>
+            <div className="min-w-0">
               <Text variant="body" className="font-bold">Admin Panel</Text>
               <Text variant="small" muted className="text-xs">AURA FITNESS</Text>
             </div>
           </Link>
+
+          <div className="flex md:hidden items-center gap-2 shrink-0">
+            <Link
+              href="/dashboard"
+              className="text-xs font-medium text-muted-foreground hover:text-foreground px-2.5 py-1.5 rounded-lg border border-border hover:bg-muted/50 transition-colors"
+            >
+              Dashboard
+            </Link>
+            <button
+              type="button"
+              onClick={() => signOut({ fetchOptions: { onSuccess: () => router.push('/') } })}
+              className="text-xs font-medium text-muted-foreground hover:text-foreground px-2.5 py-1.5 rounded-lg border border-border hover:bg-muted/50 transition-colors"
+            >
+              Sign Out
+            </button>
+          </div>
         </div>
 
         <nav className="p-3 md:p-4 flex md:flex-col gap-1 overflow-x-auto md:overflow-x-visible">

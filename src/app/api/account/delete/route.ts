@@ -39,6 +39,7 @@ export async function POST(request: NextRequest) {
 
   const userId = session.user.id;
   const email = session.user.email;
+  const isEmailVerified = session.user.emailVerified === true && Boolean(email);
 
   try {
     // 1. Cancel an active Stripe subscription BEFORE erasing data.
@@ -85,8 +86,14 @@ export async function POST(request: NextRequest) {
     });
 
     // 3. Record the request (audit/history), then erase everything.
-    await requestAccountDeletion(userId, email ?? '');
-    await deleteAccountData(userId, email ?? '');
+    // SECURITY (Rule 12): Only delete leads/newsletter_subscribers by email
+    // when session.user.id matches AND the email address is verified.
+    const canDeleteByEmail = isEmailVerified && session.user.id === userId;
+    await requestAccountDeletion(userId, canDeleteByEmail ? (email ?? '') : '');
+    await deleteAccountData(userId, {
+      email: canDeleteByEmail ? email : null,
+      emailVerified: canDeleteByEmail,
+    });
 
     // 4. Final audit entry — actor id is intentionally retained in the
     //    system event log (no personal data beyond the opaque id).

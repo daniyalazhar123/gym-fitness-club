@@ -46,10 +46,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#FAFAFA' },
-    { media: '(prefers-color-scheme: dark)', color: '#0F172A' },
-  ],
+  themeColor: '#030303',
   width: 'device-width',
   initialScale: 1,
   maximumScale: 5,
@@ -61,7 +58,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={cn(barlowCondensed.variable, barlow.variable, jetbrainsMono.variable, "font-sans", geist.variable)} suppressHydrationWarning data-scroll-behavior="smooth">
+    <html lang="en" className={cn("dark", barlowCondensed.variable, barlow.variable, jetbrainsMono.variable, "font-sans", geist.variable)} suppressHydrationWarning data-scroll-behavior="smooth">
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />

@@ -94,7 +94,6 @@ const defaultConfig: FooterConfig = {
   },
   legal: {
     copyright: `© ${new Date().getFullYear()} AURA FITNESS. All rights reserved.`,
-    disclaimer: 'This is a white-label template. No real business data included.',
   },
 };
 
@@ -104,13 +103,40 @@ interface FooterProps {
 
 export function Footer({ config }: FooterProps = {}) {
   const mergedConfig = { ...defaultConfig, ...config, columns: config?.columns || defaultConfig.columns, social: config?.social || defaultConfig.social };
-  const [newsletterStatus, setNewsletterStatus] = useState<'idle' | 'submitting' | 'success'>('idle');
+  const [newsletterEmail, setNewsletterEmail] = useState('');
+  const [newsletterStatus, setNewsletterStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
+  const [newsletterMessage, setNewsletterMessage] = useState<string | null>(null);
 
   const handleNewsletterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const trimmedEmail = newsletterEmail.trim();
+    if (!trimmedEmail) return;
+
     setNewsletterStatus('submitting');
-    await new Promise((resolve) => setTimeout(resolve, 800));
-    setNewsletterStatus('success');
+    setNewsletterMessage(null);
+
+    try {
+      const res = await fetch('/api/newsletter', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: trimmedEmail }),
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (res.ok) {
+        setNewsletterStatus('success');
+        setNewsletterMessage(
+          data.message || 'Check your inbox for a confirmation link to finish subscribing.'
+        );
+        setNewsletterEmail('');
+      } else {
+        setNewsletterStatus('error');
+        setNewsletterMessage(data.error || 'Failed to subscribe. Please try again.');
+      }
+    } catch {
+      setNewsletterStatus('error');
+      setNewsletterMessage('Network error. Please check your connection and try again.');
+    }
   };
 
   return (
@@ -199,6 +225,14 @@ export function Footer({ config }: FooterProps = {}) {
                 <input
                   id="footer-newsletter-email"
                   type="email"
+                  value={newsletterEmail}
+                  onChange={(e) => {
+                    setNewsletterEmail(e.target.value);
+                    if (newsletterStatus === 'error') {
+                      setNewsletterStatus('idle');
+                      setNewsletterMessage(null);
+                    }
+                  }}
                   placeholder={mergedConfig.newsletter.placeholder}
                   className="field-input flex-1"
                   required
@@ -208,6 +242,16 @@ export function Footer({ config }: FooterProps = {}) {
                   {newsletterStatus === 'submitting' ? 'Subscribing...' : newsletterStatus === 'success' ? 'Subscribed!' : mergedConfig.newsletter.buttonText}
                 </Button>
               </form>
+              {newsletterStatus === 'success' && newsletterMessage && (
+                <Text variant="small" className="mt-2 text-accent" role="status" aria-live="polite">
+                  {newsletterMessage}
+                </Text>
+              )}
+              {newsletterStatus === 'error' && newsletterMessage && (
+                <Text variant="small" className="mt-2 text-destructive" role="alert">
+                  {newsletterMessage}
+                </Text>
+              )}
             </div>
           )}
         </div>

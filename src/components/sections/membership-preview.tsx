@@ -21,7 +21,6 @@ const buttonOutlineLg = 'h-14 px-8 py-3 text-base gap-2.5';
 
 export function MembershipPreview() {
   const { tiers } = config.membership;
-  const [billingCycle, setBillingCycle] = React.useState<'monthly' | 'annual'>('monthly');
 
   return (
     <Section variant="bordered" padding="lg" aria-labelledby="membership-heading">
@@ -31,40 +30,8 @@ export function MembershipPreview() {
             Simple, Transparent Pricing
           </Heading>
           <Text variant="lead" muted>
-            No hidden fees. No contracts. Choose the experience that fits your goals.
+            Month-to-month billing. No hidden fees. No long-term contracts. Cancel anytime.
           </Text>
-        </div>
-      </Reveal>
-
-      <Reveal variant="up">
-        <div className="flex justify-center mb-10">
-          <div className="glass-card metallic-border-subtle rounded-[var(--radius-button)] p-1 flex items-center gap-1">
-            <button
-              onClick={() => setBillingCycle('monthly')}
-              className={cn(
-                'px-6 py-2 rounded-[var(--radius-badge)] text-sm font-medium transition-all duration-200',
-                billingCycle === 'monthly'
-                  ? 'bg-primary text-primary-foreground shadow-[var(--shadow-sm)]'
-                  : 'text-muted-foreground hover:text-foreground'
-              )}
-              aria-pressed={billingCycle === 'monthly'}
-            >
-              Monthly
-            </button>
-            <button
-              onClick={() => setBillingCycle('annual')}
-              className={cn(
-                'px-6 py-2 rounded-[var(--radius-badge)] text-sm font-medium transition-all duration-200',
-                billingCycle === 'annual'
-                  ? 'bg-primary text-primary-foreground shadow-[var(--shadow-sm)]'
-                  : 'text-muted-foreground hover:text-foreground'
-              )}
-              aria-pressed={billingCycle === 'annual'}
-            >
-              Annual
-              <span className="ml-2 text-accent text-xs font-bold">Save 17%</span>
-            </button>
-          </div>
         </div>
       </Reveal>
 
@@ -90,15 +57,13 @@ export function MembershipPreview() {
                     </Text>
                     <div className="flex items-baseline gap-1">
                       <span className="font-display font-bold text-4xl md:text-5xl text-foreground">
-                        ${billingCycle === 'monthly' ? tier.price.monthly : Math.round(tier.price.annual / 12)}
+                        ${tier.price.monthly}
                       </span>
                       <span className="text-muted-foreground">/mo</span>
                     </div>
-                    {billingCycle === 'annual' && tier.price.annual > 0 && (
-                      <Text variant="caption" muted className="mt-1">
-                        Billed annually: ${tier.price.annual}/yr <span className="text-accent font-medium">(Save 17%)</span>
-                      </Text>
-                    )}
+                    <Text variant="caption" muted className="mt-1">
+                      Billed monthly · Cancel anytime
+                    </Text>
                   </CardHeader>
                   <CardContent className="flex-1 flex flex-col pt-6">
                     <ul className="space-y-3 mb-6 flex-1" role="list">

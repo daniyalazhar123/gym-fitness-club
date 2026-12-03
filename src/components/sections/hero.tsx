@@ -369,7 +369,7 @@ export function Hero() {
 
               <Reveal variant="up" margin="0px 0px -150px 0px" amount={0.15}>
                 <motion.div
-                  className="absolute -bottom-4 -left-3 sm:-bottom-8 sm:-left-8 md:-bottom-10 md:-left-10 lg:-bottom-12 lg:-left-12"
+                  className="relative mt-6 left-0 lg:mt-0 lg:absolute lg:bottom-12 lg:left-6 z-20"
                   whileHover={reducedMotion ? undefined : { y: -8, scale: 1.02, boxShadow: 'var(--shadow-elevated), 0 0 60px -15px var(--color-primary-glow)' }}
                   animate={reducedMotion ? undefined : { y: [0, -5, 0] }}
                   transition={{ duration: 4, repeat: reducedMotion ? 0 : Infinity, ease: 'easeInOut' }}
@@ -386,17 +386,17 @@ export function Hero() {
                         </svg>
                       </motion.div>
                       <div>
-                        <p className="font-display font-bold text-foreground text-lg md:text-xl">Free 7-Day Trial</p>
-                        <p className="text-sm text-muted-foreground font-medium">No commitment. Full access.</p>
+                        <p className="font-display font-bold text-foreground text-lg md:text-xl">Monthly Memberships</p>
+                        <p className="text-sm text-muted-foreground font-medium">30-day guarantee. Cancel anytime.</p>
                       </div>
                     </div>
                     <ul className="space-y-3 text-sm" role="list">
                       {[
                         'All facilities & equipment',
-                        'Unlimited group classes',
+                        'Unlimited group classes (Performance+)',
                         'Coach consultation included',
                         'Member app access',
-                        'Nutrition guidance',
+                        'Nutrition guidance (Elite)',
                         'Progress tracking',
                       ].map((item, i) => (
                         <motion.li
@@ -424,6 +424,7 @@ export function Hero() {
               </Reveal>
 
               <InfiniteMarquee
+                className="mt-6"
                 items={[
                   'AURA Member',
                   'Strength · Conditioning · Mobility',

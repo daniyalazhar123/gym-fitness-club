@@ -121,17 +121,17 @@ export function Header() {
     >
       <nav className="mx-auto max-w-[var(--container-full)] px-[var(--container-padding)]" aria-label="Main navigation">
         <div className="flex h-[var(--header-height)] items-center justify-between">
-          <div className="flex items-center gap-8">
+          <div className="flex items-center gap-6 xl:gap-8 min-w-0">
             <Link
               href="/"
-              className="flex items-center gap-2 focus-ring"
+              className="flex items-center gap-2 focus-ring shrink-0"
               aria-label="AURA FITNESS Home"
             >
               <AuraLogo size={32} />
-              <span className="text-xl sm:text-2xl font-display font-bold tracking-tight text-foreground">AURA FITNESS</span>
+              <span className="text-xl sm:text-2xl font-display font-bold tracking-tight text-foreground whitespace-nowrap">AURA FITNESS</span>
             </Link>
 
-            <div className="hidden md:flex md:items-center md:gap-6">
+            <div className="hidden lg:flex lg:items-center lg:gap-5 xl:gap-6">
               {navigationConfig.main.map((item) => {
                 const active = isActiveRoute(item.href);
                 return (
@@ -140,7 +140,7 @@ export function Header() {
                     href={item.href}
                     aria-current={active ? 'page' : undefined}
                     className={cn(
-                      'relative text-sm font-medium transition-colors duration-[var(--transition-fast)] focus-ring rounded-md px-2 py-1 after:absolute after:bottom-0 after:left-0 after:w-0 after:h-0.5 after:bg-primary after:transition-all hover:after:w-full',
+                      'relative text-sm font-medium whitespace-nowrap transition-colors duration-[var(--transition-fast)] focus-ring rounded-md px-2 py-1 after:absolute after:bottom-0 after:left-0 after:w-0 after:h-0.5 after:bg-primary after:transition-all hover:after:w-full',
                       active
                         ? 'text-foreground after:w-full'
                         : 'text-muted-foreground hover:text-foreground'
@@ -153,12 +153,12 @@ export function Header() {
             </div>
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3 sm:gap-4 shrink-0">
             {session?.user ? (
               <>
                 <Link
                   href="/dashboard"
-                  className="hidden sm:block text-sm font-medium text-muted-foreground hover:text-foreground transition-colors focus-ring rounded-md px-3 py-2"
+                  className="hidden sm:block text-sm font-medium whitespace-nowrap text-muted-foreground hover:text-foreground transition-colors focus-ring rounded-md px-3 py-2"
                 >
                   Dashboard
                 </Link>
@@ -166,7 +166,7 @@ export function Header() {
                   variant="ghost"
                   size="sm"
                   onClick={() => signOut({ fetchOptions: { onSuccess: () => router.push('/') } })}
-                  className="text-sm font-medium text-muted-foreground hover:text-foreground"
+                  className="text-sm font-medium whitespace-nowrap text-muted-foreground hover:text-foreground"
                 >
                   Sign Out
                 </Button>
@@ -175,14 +175,14 @@ export function Header() {
               <>
                 <Link
                   href={navigationConfig.cta.secondary?.href || '/login'}
-                  className="hidden sm:block text-sm font-medium text-muted-foreground hover:text-foreground transition-colors focus-ring rounded-md px-3 py-2"
+                  className="hidden sm:block text-sm font-medium whitespace-nowrap text-muted-foreground hover:text-foreground transition-colors focus-ring rounded-md px-3 py-2"
                 >
                   {navigationConfig.cta.secondary?.label || 'Log in'}
                 </Link>
                 <Button
                   asChild
                   size="sm"
-                  className="hover-glow-primary"
+                  className="hover-glow-primary whitespace-nowrap"
                 >
                   <Link href={navigationConfig.cta.primary.href}>
                     {navigationConfig.cta.primary.label}
@@ -193,7 +193,7 @@ export function Header() {
 
             <button
               ref={menuButtonRef}
-              className="md:hidden p-2 rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground transition-colors focus-ring"
+              className="lg:hidden p-2 rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground transition-colors focus-ring"
               onClick={toggleMobileMenu}
               aria-expanded={isMobileMenuOpen}
               aria-controls="mobile-menu"
@@ -217,7 +217,7 @@ export function Header() {
               ref={mobileMenuRef}
               id="mobile-menu"
               tabIndex={-1}
-              className="md:hidden fixed inset-0 z-[var(--z-modal)] bg-background/98 backdrop-blur-md"
+              className="lg:hidden fixed inset-0 z-[var(--z-modal)] bg-background/98 backdrop-blur-md"
               aria-label="Mobile navigation"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}

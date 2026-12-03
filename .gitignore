@@ -77,3 +77,13 @@ eslint-*.txt
 verify-*.txt
 
 final-*.txt
+
+# Superpowers skills
+.agents
+
+# Environment Variables (SECRETS)
+.env
+.env.local
+.env.*
+backend/.env
+backend/.env.local

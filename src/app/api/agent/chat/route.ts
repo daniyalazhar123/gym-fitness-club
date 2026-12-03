@@ -1,22 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { getClientIp } from '@/lib/request-ip';
 
-/**
- * Next.js proxy route → FastAPI RAG backend.
- *
- * Why a proxy?
- * - Hides the FastAPI origin (no CORS, no exposed backend URL)
- * - Centralizes rate limiting, validation, and error mapping
- * - Allows deployment-time configuration of the backend URL
- *
- * Upstream contract (FastAPI /api/v1/agent/chat):
- *   POST { query: string (≤500), tenant_slug?: string (≤100, default "default") }
- *   → { status, answer, sources: string[], confidence }
- */
-
 const BACKEND_URL = process.env.BACKEND_API_URL;
 const UPSTREAM_PATH = '/api/v1/agent/chat';
+
+const agentChatSchema = z.object({
+  query: z
+    .string()
+    .trim()
+    .min(1, 'query is required')
+    .max(500, 'query exceeds 500 chars'),
+  tenant_slug: z.string().trim().max(100).optional(),
+});
 
 export async function POST(request: NextRequest) {
   const backendUrl = BACKEND_URL;
@@ -28,39 +25,44 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // 1. Rate limit (Postgres-backed, shared across serverless instances)
+  // 1. Rate limit (5/min, Postgres-backed, shared across serverless instances)
   const ip = getClientIp(request);
-  const rl = await checkRateLimit(ip, 'agent:chat', 20, 60_000);
+  const rl = await checkRateLimit(ip, 'agent:chat', 5, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: rl.unavailable ? 'Assistant temporarily unavailable' : 'Too many requests' },
-      { status: rl.unavailable ? 503 : 429, headers: { 'Retry-After': '60' } },
+      {
+        status: rl.unavailable ? 503 : 429,
+        headers: { 'Retry-After': String(Math.ceil(rl.resetMs / 1000)) },
+      },
     );
   }
 
   // 2. Size guard
   const contentLength = request.headers.get('content-length');
-  if (contentLength && parseInt(contentLength) > 10000) {
+  if (contentLength && parseInt(contentLength, 10) > 10000) {
     return NextResponse.json({ error: 'Request too large' }, { status: 413 });
   }
 
-  // 3. Parse + validate input
-  let body: { query?: unknown };
+  // 3. Parse + validate input with Zod
+  let rawBody: unknown;
   try {
-    body = await request.json();
+    rawBody = await request.json();
   } catch {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
   }
 
-  const query = typeof body.query === 'string' ? body.query.trim() : '';
-  if (!query) {
-    return NextResponse.json({ error: 'query is required' }, { status: 400 });
-  }
-  if (query.length > 500) {
-    return NextResponse.json({ error: 'query exceeds 500 chars' }, { status: 400 });
+  const parsed = agentChatSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message || 'Invalid chat query' },
+      { status: 400 },
+    );
   }
 
-  // 4. Forward to FastAPI with timeout (RAG needs ~5s for embed + retrieve + generate)
+  const { query, tenant_slug } = parsed.data;
+
+  // 4. Forward to FastAPI with timeout & X-Forwarded-For client identity
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 45_000);
 
@@ -70,8 +72,9 @@ export async function POST(request: NextRequest) {
       headers: {
         'Content-Type': 'application/json',
         'X-API-Key': backendKey,
+        'X-Forwarded-For': ip,
       },
-      body: JSON.stringify({ query }),
+      body: JSON.stringify({ query, ...(tenant_slug ? { tenant_slug } : {}) }),
       signal: controller.signal,
     });
 
@@ -86,7 +89,6 @@ export async function POST(request: NextRequest) {
 
     const data = await upstream.json();
 
-    // 5. Normalize shape to what the frontend expects
     const answer = typeof data.answer === 'string' ? data.answer : '';
     const sources = Array.isArray(data.sources)
       ? data.sources.filter((s: unknown) => typeof s === 'string')
@@ -109,6 +111,17 @@ export async function POST(request: NextRequest) {
   }
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const ip = getClientIp(request);
+  const rl = await checkRateLimit(ip, 'agent:chat:get', 5, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: 'Too many requests' },
+      {
+        status: rl.unavailable ? 503 : 429,
+        headers: { 'Retry-After': String(Math.ceil(rl.resetMs / 1000)) },
+      },
+    );
+  }
   return NextResponse.json({ status: 'ok', proxy: '/api/agent/chat' });
 }

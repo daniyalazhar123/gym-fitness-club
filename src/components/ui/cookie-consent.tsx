@@ -1,23 +1,51 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 
 const CONSENT_KEY = 'aura_cookie_consent';
 
 export function CookieConsent() {
   const [visible, setVisible] = useState(false);
+  const bannerRef = useRef<HTMLDivElement>(null);
   const reducedMotion = useReducedMotion();
 
   useEffect(() => {
+    let shouldShow = false;
     try {
       const existing = localStorage.getItem(CONSENT_KEY);
-      if (!existing) setVisible(true);
+      if (!existing) shouldShow = true;
     } catch {
       // localStorage unavailable — show banner so user can decide
-      setVisible(true);
+      shouldShow = true;
     }
+    setVisible(shouldShow);
+    if (shouldShow) {
+      document.documentElement.dataset.cookieBanner = 'open';
+    } else {
+      delete document.documentElement.dataset.cookieBanner;
+      document.documentElement.style.removeProperty('--cookie-banner-offset');
+    }
+    return () => {
+      delete document.documentElement.dataset.cookieBanner;
+      document.documentElement.style.removeProperty('--cookie-banner-offset');
+    };
   }, []);
+
+  useEffect(() => {
+    if (!visible || !bannerRef.current) return;
+    const el = bannerRef.current;
+    const updateOffset = () => {
+      const height = Math.ceil(el.getBoundingClientRect().height);
+      document.documentElement.style.setProperty('--cookie-banner-offset', `${height + 16}px`);
+    };
+    updateOffset();
+    const ro = new ResizeObserver(updateOffset);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+    };
+  }, [visible]);
 
   function handleChoice(accepted: boolean) {
     try {
@@ -25,6 +53,8 @@ export function CookieConsent() {
     } catch {
       // silently fail
     }
+    delete document.documentElement.dataset.cookieBanner;
+    document.documentElement.style.removeProperty('--cookie-banner-offset');
     setVisible(false);
   }
 
@@ -32,9 +62,10 @@ export function CookieConsent() {
 
   return (
     <div
+      ref={bannerRef}
       role="region"
       aria-label="Cookie consent"
-      className={`fixed bottom-0 inset-x-0 z-[var(--z-toast)] p-4 sm:p-6 ${
+      className={`fixed bottom-0 inset-x-0 z-40 p-4 sm:p-6 ${
         reducedMotion ? '' : 'animate-fade-in-up'
       }`}
     >

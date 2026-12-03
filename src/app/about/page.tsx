@@ -134,7 +134,7 @@ export default function AboutPage() {
             href="/join"
             className={cn(buttonPrimary, buttonPrimaryXl)}
           >
-            Start Free Trial
+            Start Membership
           </a>
         </div>
       </Section>

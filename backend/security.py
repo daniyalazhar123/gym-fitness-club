@@ -15,8 +15,35 @@ import time
 import logging
 from typing import Optional
 from fastapi import Request, HTTPException
+from slowapi import Limiter
+from slowapi.util import get_remote_address
 
 logger = logging.getLogger(__name__)
+
+
+# ─── Shared Proxy-Aware Rate Limiter ───
+
+def get_client_ip(request: Request) -> str:
+    """
+    Resolve client IP for rate limiting behind reverse proxies
+    (Vercel, Render, Cloud Run, or Next.js BFF proxy).
+    Uses the rightmost hop in X-Forwarded-For or X-Real-IP before
+    falling back to request.client.host via get_remote_address.
+    """
+    forwarded_for = request.headers.get("X-Forwarded-For", "").strip()
+    if forwarded_for:
+        parts = [ip.strip() for ip in forwarded_for.split(",") if ip.strip()]
+        if parts:
+            return parts[-1]
+
+    real_ip = request.headers.get("X-Real-IP", "").strip()
+    if real_ip:
+        return real_ip
+
+    return get_remote_address(request)
+
+
+limiter = Limiter(key_func=get_client_ip)
 
 
 # ─── CORS Configuration ───

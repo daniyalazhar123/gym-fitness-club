@@ -24,10 +24,10 @@ export function CTASection() {
           <Heading id="cta-heading" level={2} className="mb-4">
             Ready to Begin?
             <br />
-            <span className="text-primary">Your First Session Is On Us.</span>
+            <span className="text-primary">Train With Purpose Today.</span>
           </Heading>
           <Text variant="lead" muted className="mb-10">
-            Book a complimentary movement assessment. No obligation. Experience the difference expert coaching makes.
+            Flexible month-to-month memberships and expert coaching. Schedule a tour or start your membership online.
           </Text>
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
             <MotionLink
@@ -36,7 +36,7 @@ export function CTASection() {
               whileHover={{ scale: 1.03, boxShadow: 'var(--shadow-elevated), 0 0 60px -15px var(--color-primary-glow)' }}
               whileTap={{ scale: 0.97 }}
             >
-              Start Free Trial
+              Start Membership
               <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7l5 5m0 0l-5 5m5-5H6" />
               </svg>

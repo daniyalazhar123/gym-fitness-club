@@ -88,7 +88,7 @@ export default function MembershipPage() {
                         <span className="text-muted-foreground">/mo</span>
                       </div>
                       <Text variant="caption" muted>
-                        {tier.price.annual > 0 && `Billed annually: $${tier.price.annual}/yr (Save 17%)`}
+                        Billed monthly · Cancel anytime
                       </Text>
                     </CardHeader>
                     <CardContent className="flex-1 flex flex-col pt-6">
@@ -250,14 +250,14 @@ export default function MembershipPage() {
               Ready to Join?
             </Heading>
             <Text variant="lead" muted className="mb-8">
-              Start your 7-day trial today. No commitment. Experience the difference.
+              Month-to-month memberships backed by our 30-day experience guarantee. Cancel anytime.
             </Text>
             <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
               <a
                 href="/join"
                 className={cn(buttonPrimary, buttonPrimaryLg)}
               >
-                Start Free Trial
+                Start Membership
               </a>
               <a
                 href="/contact"
